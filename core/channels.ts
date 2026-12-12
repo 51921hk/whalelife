@@ -10,8 +10,8 @@ import type { Permission } from "./permission.ts";
 import { validateOrigin, type Origin } from "./provenance.ts";
 import type { ToolTurn } from "./tool-retention.ts";
 import { TurnInput } from "./turn-input.ts";
-import { outgoingMessage } from "./channel-history.ts";
-import type { ChannelAdapter as PublicChannelAdapter, ChannelImage, ChannelTurn, DeliveryDisplay, DeliveryReference, IncomingMessageData, OutgoingMessage, SenderProfile, TurnAppendResult } from "./plugin-api.ts";
+import { outgoingMessage, routingReceipt, validConfirmedText } from "./channel-history.ts";
+import type { ChannelAdapter as PublicChannelAdapter, ChannelImage, ChannelSendOptions, ChannelTurn, DeliveryDisplay, DeliveryReference, IncomingMessageData, OutgoingMessage, SenderProfile, TurnAppendResult } from "./plugin-api.ts";
 import { channelImageFingerprint, containsAttachedImageBytes, snapshotChannelImages, withPrivateChannelImages } from "./channel-images.ts";
 import { normalizeSenderProfile } from "./sender-profile.ts";
 import { channelFailureReason } from "./channel-errors.ts";
@@ -74,20 +74,21 @@ export type RebindOptions = {
 export interface ChannelHandle {
   readonly supportsSenderProfile?: true;
   readonly supportsImageInput?: true;
+  readonly supportsConfirmedText?: true;
   currentPersona?(): string;
   receive(message: IncomingMessage, options?: ReceiveOptions): Promise<ChannelResult>;
   openTurn?(message: IncomingMessage, options?: ReceiveOptions): Promise<ChannelTurn>;
   bind(peer: string, sessionId: string): Promise<string>;
   rebind(peer: string, options: RebindOptions): Promise<string>;
   retry(peer: string, messageId: string, options?: ReceiveOptions & { direction?: "in" | "out" }): Promise<ChannelResult>;
-  send(message: SendMessage, options?: ReceiveOptions): Promise<ChannelResult>;
+  send(message: SendMessage, options?: ChannelSendOptions): Promise<ChannelResult>;
   context(peer: string): Promise<any>;
   dispose(): void;
 }
 export interface ChannelAPI {
   readonly supportsActivePersona?: true;
   register(adapter: ChannelAdapter): ChannelHandle;
-  send(target: SendMessage & { channel: string; account: string }, options?: ReceiveOptions): Promise<ChannelResult>;
+  send(target: SendMessage & { channel: string; account: string }, options?: ChannelSendOptions): Promise<ChannelResult>;
 }
 type Registration = {
   adapter: ChannelAdapter;
@@ -106,6 +107,10 @@ type Receipt = {
   status: "pending" | "delivering" | ChannelResult["status"];
   delivery_id: string;
   text?: string;
+  /** The transport text is a descriptor, never a replayable message. */
+  confirmation_only?: true;
+  /** Only on sent events in the originating session. */
+  confirmed_text?: string;
   error?: string;
   transient?: true;
   /** Preserve chat text without allowing adapter/storage errors to echo temporary tool material. */
@@ -322,7 +327,7 @@ export class Channels {
     const receipts: Record<string, StoredReceipt> = {};
     for (const row of await this.memory.readSession(id)) {
       if (row.type === "channel_receipt" && row.channel_key === key)
-        receipts[this.receiptKey(row.external_message_id, row.direction)] = { sessionId: id, receipt: row };
+        receipts[this.receiptKey(row.external_message_id, row.direction)] = { sessionId: id, receipt: routingReceipt(row) };
     }
     return { ...binding, sessionId: id, receipts };
   }
@@ -412,7 +417,7 @@ export class Channels {
         return { result: stored };
       }
       return { route: { ...state, receipts: {
-        ...state.receipts, [key]: { sessionId: id, receipt },
+        ...state.receipts, [key]: { sessionId: id, receipt: routingReceipt(receipt) },
       } }, result: undefined as StoredReceipt | undefined };
     });
     if (previous) return previous;
@@ -458,9 +463,10 @@ export class Channels {
       else operations.delete(id);
     });
   }
-  private async deliver(reg: Registration, id: string, route: ChannelRoute, receipt: Receipt, signal: AbortSignal, turn?: ToolTurn) {
+  private async deliver(reg: Registration, id: string, route: ChannelRoute, receipt: Receipt, signal: AbortSignal,
+    { turn, confirmedText, sanitizedErrors }: { turn?: ToolTurn } & ChannelSendOptions = {}) {
     return this.queue(this.transportQueues, id, async () => {
-    let privateErrors = receipt.transient || receipt.private_errors;
+    let privateErrors = receipt.transient || receipt.private_errors || receipt.confirmation_only;
     if (this.sessions.blockedSessions.has(id))
       throw Error("会话正在处理，请稍后重试发送");
     let called = false;
@@ -484,7 +490,8 @@ export class Channels {
         ...(receipt.direction === "in" ? { replyTo: receipt.external_message_id } : {}),
       }, { signal });
       // A confirmed transport completion is recorded even if disposal happened meanwhile.
-      const sent: Receipt = { ...receipt, status: "sent", error: undefined, sent_at: new Date().toISOString() };
+      const sent: Receipt = { ...receipt, status: "sent", error: undefined, sent_at: new Date().toISOString(),
+        ...(receipt.direction === "out" && !receipt.transient && confirmedText !== undefined && { confirmed_text: confirmedText }) };
       try {
         await this.save(id, route, sent);
       } catch (error: any) {
@@ -498,7 +505,7 @@ export class Channels {
           await this.sessions.services.memoryEngine?.experience(id, "channel:" + reg.owner, {
             event_id: receipt.delivery_id, outcome: "succeeded",
             origin: { ...route.origin, action: "发送消息" },
-            text: Array.from("已通过 " + route.channel + " 向 " + route.peer + " 发送文本：" + receipt.text!).slice(0, 500).join(""),
+            text: Array.from("已通过 " + route.channel + " 向 " + route.peer + " 发送文本：" + (sent.confirmed_text ?? sent.text!)).slice(0, 500).join(""),
           });
         } catch (error: any) {
           // Projection failure must never turn a confirmed delivery into a resend.
@@ -507,9 +514,14 @@ export class Channels {
       }
       return this.result(id, sent);
     } catch (error: any) {
+      // Preserve opt-in segment counts for recovery, never raw provider or storage errors.
+      const summary = confirmedText !== undefined && sanitizedErrors && called && error instanceof Error &&
+        typeof error.message === "string" && error.message.length <= 512 && !error.message.includes(confirmedText)
+        ? error.message : undefined;
       const failed: Receipt = {
         ...receipt, status: "delivery_failed",
-        error: (called ? "发送结果可能不确定；重试可能重复投递：" : "尚未调用发送：") + (receipt.transient ? "临时回复未保存，不能重试原文" : privateErrors ? "投递失败，原始错误未保存" : error.message),
+        error: (called ? "发送结果可能不确定；重试可能重复投递：" : "尚未调用发送：") +
+          (summary ?? (receipt.transient ? "临时回复未保存，不能重试原文" : privateErrors ? "投递失败，原始错误未保存" : error.message)),
       };
       try {
         await this.save(id, route, failed);
@@ -521,9 +533,14 @@ export class Channels {
     }
     });
   }
-  private incoming(reg: Registration, input: IncomingMessage | SendMessage, options: ReceiveOptions, direction: "in" | "out") {
+  private incoming(reg: Registration, input: IncomingMessage | SendMessage, options: ChannelSendOptions, direction: "in" | "out") {
     this.alive(reg, options.signal);
     this.validateInput(input);
+    // Hold only in this invocation. Duplicates and retries must never supply a new history body.
+    const confirmedText = direction === "out" ? options.confirmedText : undefined;
+    const sanitizedErrors = options.sanitizedErrors === true ? true : undefined;
+    if (confirmedText !== undefined && !validConfirmedText(confirmedText))
+      throw Error("确认送达的聊天正文须为 1–32000 个字符的非空文本");
     const images = direction === "in" ? snapshotChannelImages((input as IncomingMessage).images) : undefined;
     const peer = identifier(input.peer, "peer"), messageId = identifier(input.messageId, "messageId"), text = messageText(input.text, images);
     const sender = direction === "in" ? identifier((input as IncomingMessage).sender, "sender") : undefined;
@@ -570,9 +587,10 @@ export class Channels {
         }
       }
       // A reply addressed to the user is conversation, even if temporary tools informed it.
-      receipt = { ...receipt, status: "generated", text: response, ...(turn?.transient ? { private_errors: true } : {}) };
+      receipt = { ...receipt, status: "generated", text: response, ...(turn?.transient && { private_errors: true }),
+        ...(confirmedText !== undefined && { confirmation_only: true }) };
       await this.save(id, route, receipt);
-      return this.deliver(reg, id, route, receipt, signal, turn);
+      return this.deliver(reg, id, route, receipt, signal, { turn, confirmedText, sanitizedErrors });
       };
       return direction === "in" ? this.sessions.dispatchIncoming(id, route, run) : run();
       });
@@ -662,7 +680,7 @@ export class Channels {
             failureStage = "回复回执保存阶段";
             await this.save(id, route, receipt);
             failureStage = "最终回复投递阶段";
-            return this.deliver(reg, id, route, receipt, signal, turn);
+            return this.deliver(reg, id, route, receipt, signal, { turn });
           }, inbox).catch(async (error: unknown) => {
             // Accepted raw inputs remain in pending receipts even if execution never got its slot.
             const privateErrors = toolTurn?.transient || receipt.private_errors || receipt.transient;
@@ -756,6 +774,7 @@ export class Channels {
     const handle: ChannelHandle = {
       supportsSenderProfile: true,
       supportsImageInput: true,
+      supportsConfirmedText: true,
       currentPersona: () => {
         this.alive(reg);
         return this.policy(reg.adapter).persona;
@@ -797,6 +816,7 @@ export class Channels {
           if (previous.sessionId !== id) throw Error("消息属于重绑前的会话，不能跨会话重试发送");
           if (!["generated", "delivery_failed"].includes(receipt.status) || typeof receipt.text !== "string")
             throw Error("没有已保存的最终回复；不能重放模型或工具");
+          if (receipt.confirmation_only) return this.duplicate(canonical);
           const result = await this.deliver(reg, id, route, receipt, signal);
           return { ...result, messageId: requested.receipt.external_message_id };
           });

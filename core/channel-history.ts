@@ -4,6 +4,16 @@
  */
 import { createHash } from "node:crypto";
 
+export function validConfirmedText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 64000 && !!value.trim() &&
+    (value.length <= 32000 || Array.from(value).length <= 32000);
+}
+
+/** The route index needs only the transport receipt, not a second archive of private messages. */
+export function routingReceipt<T extends { confirmed_text?: string }>(receipt: T): T {
+  return receipt.confirmed_text === undefined ? receipt : { ...receipt, confirmed_text: undefined };
+}
+
 /** A confirmed transport result is conversation; pending/failed receipts are not. */
 export function outgoingMessage(session: string, receipt: any): any | undefined {
   if (receipt?.type !== "channel_receipt" || receipt.direction !== "out" || receipt.status !== "sent" ||
@@ -11,10 +21,13 @@ export function outgoingMessage(session: string, receipt: any): any | undefined 
       typeof receipt.delivery_id !== "string" || !receipt.delivery_id) return;
   const ts = receipt.sent_at ?? receipt.ts;
   if (typeof ts !== "string" || !Number.isFinite(Date.parse(ts))) return;
+  // A descriptor-only index entry cannot repair (or recreate) history by itself.
+  const text = receipt.confirmation_only ? receipt.confirmed_text : receipt.text;
+  if (receipt.confirmation_only && !validConfirmedText(text)) return;
   const context = receipt.conversation ?? {};
   const channel = context.channel ?? receipt.channel;
   return {
-    type: "message", session, role: "assistant", text: receipt.text, ts,
+    type: "message", session, role: "assistant", text, ts,
     id: "sent_" + createHash("sha256").update(JSON.stringify([session, receipt.delivery_id])).digest("hex"),
     channel, account: context.account ?? receipt.account, peer: context.peer ?? receipt.peer,
     origin: { ...(context.origin ?? receipt.origin ?? (channel ? { channel } : {})), action: "发送消息" },
