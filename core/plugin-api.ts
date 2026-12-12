@@ -315,6 +315,12 @@ export type ChannelResult = {
   text?: string; error?: string; duplicate?: boolean; transient?: true;
 };
 export type ReceiveOptions = { signal?: AbortSignal };
+export type ChannelSendOptions = ReceiveOptions & {
+  /** User-facing text for history only after complete delivery. Never used for transport or retries. */
+  confirmedText?: string;
+  /** With confirmedText only: the adapter guarantees its errors are sanitized delivery summaries. */
+  sanitizedErrors?: true;
+};
 export type TurnAppendResult = { status: "accepted" | "duplicate" | "closed" | "full" | "cancelled"; messageId: string };
 /** Explicit opt-in input group. Methods remain usable across the plugin RPC boundary. */
 export interface ChannelTurn {
@@ -333,6 +339,8 @@ export interface ChannelHandle {
   readonly supportsSenderProfile?: true;
   /** Check before supplying images to receive, openTurn or append. */
   readonly supportsImageInput?: true;
+  /** Check before passing confirmedText to send on a host that supports it. */
+  readonly supportsConfirmedText?: true;
   /** Read the effective persona ID without creating a session or binding a peer. */
   currentPersona?(): string;
   receive(message: IncomingMessageData, options?: ReceiveOptions): Promise<ChannelResult>;
@@ -340,7 +348,7 @@ export interface ChannelHandle {
   bind(peer: string, sessionId: string): Promise<string>;
   rebind(peer: string, options: RebindOptions): Promise<string>;
   retry(peer: string, messageId: string, options?: ReceiveOptions & { direction?: "in" | "out" }): Promise<ChannelResult>;
-  send(message: SendMessage, options?: ReceiveOptions): Promise<ChannelResult>;
+  send(message: SendMessage, options?: ChannelSendOptions): Promise<ChannelResult>;
   context(peer: string): Promise<SessionContext>;
   dispose(): void;
 }
@@ -348,7 +356,7 @@ export interface ChannelAPI {
   /** Check before registering an adapter with personaMode. */
   readonly supportsActivePersona?: true;
   register(adapter: ChannelAdapter): ChannelHandle;
-  send(target: SendMessage & { channel: string; account: string }, options?: ReceiveOptions): Promise<ChannelResult>;
+  send(target: SendMessage & { channel: string; account: string }, options?: ChannelSendOptions): Promise<ChannelResult>;
 }
 export type PluginHandler = (req: IncomingMessage, res: ServerResponse, context: { signal: AbortSignal }) => unknown | Promise<unknown>;
 export type PageOptions = { title: string; settings?: boolean; navigation?: boolean };

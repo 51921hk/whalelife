@@ -4,11 +4,12 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Channels, type OutgoingMessage } from "../core/channels.ts";
 import { Sessions } from "../core/session.ts";
 import { Memory } from "../core/memory.ts";
+import { MemoryAdmin } from "../core/memory-admin.ts";
 import { MemoryEngine } from "../core/memory-engine.ts";
 import { shortContext } from "../core/memory-lifecycle.ts";
 import { persona } from "../core/persona.ts";
@@ -326,6 +327,118 @@ test("a real send inside a technical transient turn remains history without reta
   assert.ok(requestText(f.requests.at(-1)!).includes(text));
   for (const secret of [trigger, temporary, final]) assert.equal(requestText(f.requests.at(-1)!).includes(secret), false);
   assert.equal(f.sessions.locks.size, 0); assert.equal(f.sessions.channelOperations.size, 0);
+});
+
+test("a proactive tool send keeps just the confirmed conversation across restart and the next web turn", async t => {
+  const f = await fixture(t), body = "我刚才看了那场比赛。\n你觉得最后一球怎么样？";
+  const descriptor = "opaque-transport-id", trigger = "private wake", research = "private research", final = "private task result";
+  const message = outgoing(descriptor);
+  assert.equal(f.handle.supportsConfirmedText, true);
+  f.services.tools.entries.set("send_probe", { transientResult: true, origin: { plugin: "adapter", action: "工具调用" } });
+  f.services.tools.call = async () => {
+    const result = await f.handle.send(message, { confirmedText: body });
+    assert.equal(result.status, "sent");
+    assert.equal(result.text, descriptor);
+    return { ok: true, result: research };
+  };
+  f.setModel(() => f.requests.length === 1
+    ? { text: "", toolCalls: [{ id: "send-call", name: "send_probe", arguments: "{}" }] }
+    : answer(final));
+  await f.sessions.chat("shared", trigger, () => {}, undefined, undefined,
+    { channel: "plugin", account: "adapter", peer: "shared", persona: "b", permission: "full", origin: { plugin: "adapter" } }, true);
+  assert.equal(f.sends[0].text, descriptor);
+  const rows = await f.memory.readSession("shared");
+  for (const secret of [trigger, research, final]) assert.ok(!JSON.stringify(rows).includes(secret));
+  assert.ok(!JSON.stringify(rows.filter(row => row.type === "channel_receipt" && row.status !== "sent")).includes("最后一球"));
+  await f.restart();
+  const repeat = await f.handle.send(message, { confirmedText: "不能替换第一次已发的正文" });
+  assert.equal(repeat.duplicate, true);
+  assert.equal(repeat.text, descriptor);
+  assert.equal(f.sends.length, 1);
+  const sent = await delivered(f.memory);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, body);
+  assert.equal(sent[0].persona_id, "b");
+  await f.web("最后一球太精彩了");
+  const prompt = requestText(f.requests.at(-1)!);
+  assert.equal(prompt.split(body).length, 2);
+  for (const secret of [trigger, research, final, descriptor]) assert.ok(!prompt.includes(secret));
+});
+
+test("unconfirmed outbound conversation stays out of receipts, errors and history", async t => {
+  const f = await fixture(t), body = "未确认的私密草稿";
+  const entered = deferred(), release = deferred();
+  f.setTransport(async () => { entered.resolve(); await release.promise; throw Error(body); });
+  const pending = f.handle.send(outgoing("opaque"), { confirmedText: body });
+  await entered.promise;
+  try {
+    assert.ok(!JSON.stringify(await f.memory.readSession("shared")).includes(body));
+    assert.equal((await delivered(f.memory)).length, 0);
+  } finally { release.resolve(); }
+  const result = await pending;
+  assert.equal(result.status, "delivery_failed");
+  assert.ok(!JSON.stringify([result, f.warnings, await f.memory.readSession("shared")]).includes(body));
+  await f.restart();
+  assert.equal((await f.handle.send(outgoing("opaque"), { confirmedText: body })).duplicate, true);
+  assert.equal((await f.handle.retry("friend", "action-one", { direction: "out" })).status, "delivery_failed");
+  assert.equal(f.sends.length, 1);
+  await f.web();
+  assert.ok(!requestText(f.requests.at(-1)!).includes(body));
+});
+
+test("partial delivery keeps opt-in sanitized counts for recovery without exposing the unsent draft", async t => {
+  const f = await fixture(t), summary = "确认 1 段，未发送 2 段", body = "草稿第二段";
+  f.setTransport(async () => { throw Error(summary); });
+  const options = { confirmedText: body, sanitizedErrors: true } as const;
+  const partial = await f.handle.send(outgoing("opaque"), options);
+  assert.equal(partial.status, "delivery_failed");
+  assert.ok(partial.error?.includes(summary));
+  f.setTransport(async () => { throw Error("unexpected echo: " + body); });
+  await f.handle.send(outgoing("another", "two"), options);
+  const archive = JSON.stringify(await f.memory.readSession("shared"));
+  assert.ok(archive.includes(summary));
+  assert.ok(!archive.includes(body));
+  assert.equal((await delivered(f.memory)).length, 0);
+});
+
+test("only eligible sent text can be projected, including after restore with no materialized message", async t => {
+  const f = await fixture(t), body = "这段话只进会话正文，不进全局投递索引。";
+  const admin = new MemoryAdmin(f.memory, f.sessions, f.services.logger);
+  const append = f.memory.appendEvent.bind(f.memory);
+  f.memory.appendEvent = async (row, options) => {
+    if (row.type === "message" && row.delivery_id) throw Error("synthetic projection failure");
+    return append(row, options);
+  };
+  const message = outgoing("descriptor:" + "a".repeat(256));
+  assert.equal((await f.handle.send(message, { confirmedText: body })).status, "sent");
+  f.memory.appendEvent = append;
+  assert.equal((await delivered(f.memory)).length, 0);
+  const backup = await admin.backup();
+  await admin.restore({ id: backup.id });
+  assert.ok(!(await readFile(join(f.root, "memory/index.json"), "utf8")).includes(body));
+  assert.equal((await f.handle.send(message, { confirmedText: "覆盖原文" })).duplicate, true);
+  assert.equal(f.sends.length, 1);
+  await f.web();
+  const prompt = requestText(f.requests.at(-1)!);
+  assert.equal(prompt.split(body).length, 2);
+  assert.ok(!prompt.includes(message.text) && !prompt.includes("覆盖原文"));
+});
+
+test("confirmed text is bounded before delivery and never overrides an inbound reply or an old sent record", async t => {
+  const f = await fixture(t), message = outgoing("original");
+  for (const confirmedText of ["   ", "鲸".repeat(32001), "🐳".repeat(32001)]) {
+    await assert.rejects(async () => f.handle.send(message, { confirmedText }), /32000/);
+  }
+  assert.equal(f.sends.length, 0);
+  const options = { signal: new AbortController().signal, confirmedText: "不应回填" };
+  await f.handle.send(message);
+  assert.equal((await f.handle.send(message, options)).duplicate, true);
+  await f.handle.receive({ ...outgoing("你好", "in"), sender: "friend" }, options);
+  assert.ok(!JSON.stringify(await f.memory.readSession("shared")).includes(options.confirmedText));
+  assert.deepEqual((await delivered(f.memory)).map(row => row.text), ["original"]);
+  const large = "🐳".repeat(32000);
+  await f.handle.send(outgoing("long", "large"), { confirmedText: large });
+  assert.equal((await delivered(f.memory)).at(-1).text, large);
 });
 
 test("legacy transient sent receipts cannot be promoted into ordinary assistant history", async t => {

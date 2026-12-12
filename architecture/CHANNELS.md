@@ -65,13 +65,28 @@ export async function apply(ctx: Context) {
 | `openTurn?({peer,sender,messageId,text,images?}, {signal?}?)` | 可选的轮内追加入口；返回 `Promise<ChannelTurn>`，本轮继续排队/生成，最终只投递一次回复 |
 | `bind(peer, existingSessionId)` | 首次使用前绑定已有且未删除的会话；相同绑定可重复调用 |
 | `rebind(peer,{expectedSessionId,sessionId?})` | 显式切换会话；expectedSessionId为预期旧绑定，null表示首次；省略sessionId则显式新建；在途时拒绝迁移 |
-| `send({peer,messageId,text}, {signal?}?)` | 直接发送文本并记录回执，确认成功后将完整正文保存为同会话助手历史，不生成模型回复 |
+| `send({peer,messageId,text}, {signal?,confirmedText?,sanitizedErrors?}?)` | 直接发送文本并记录回执，确认成功后将完整正文保存为同会话助手历史，不生成模型回复 |
 | `retry(peer,messageId,{direction?:'in'\|'out',signal?}?)` | 只重试已保存文本的投递；默认 in，对直接发送指定 out |
 | `currentPersona?()` | 同步读取此渠道下一轮使用的人格 ID，无需传入会话或对话对象，也不会建立会话或绑定 |
 | `context(peer)` | 获取该路由实际人格、历史范围和上下文/token 状态 |
 | `dispose()` | 注销账号、取消生命周期信号；可重复调用 |
 
 `ctx.channels.send({channel,account,peer,messageId,text}, options?)` 是同插件已注册账号的直接发送便捷入口。它不能使用其他插件的账号。`send` 不是授权机制：插件须在自己的工具权限与业务授权范围内调用。
+
+### 临时任务中主动发给用户的话
+
+普通发送仍然只传 `text`。如果插件只把指纹等描述传给主干，在适配器内用临时原文发送，可以在 `channel.supportsConfirmedText === true` 时额外传入 `confirmedText`。旧宿主沿用插件原先的发送方式。
+
+```ts
+const options = channel.supportsConfirmedText === true
+  ? { signal, confirmedText: userFacingText }
+  : { signal };
+await channel.send({ peer, messageId, text: descriptor }, options);
+```
+
+- `confirmedText` 只接受要发给用户的完整非空正文，最多 32000 个 Unicode 码点。插件负责保证描述与实际正文一一对应，排除工具参数、浏览材料、思考和任务报告。请勿把临时原文同时填进 `text`，该字段在发送前就会保存。
+- 适配器必须等全部分段确认后才能成功返回。主干此时才将正文写入原会话的成功回执和助手历史，按投递 ID 只展示一次。投递参数、返回值和独立去重索引仍用原描述。旧回执不会从新请求补写正文。
+- 失败、部分发送或结果未知时，适配器须抛错。主干不保存草稿，也不允许通过 `retry` 重发描述。错误默认隐藏。只有适配器保证错误消息仅包含已脱敏的投递统计时，才可以一并传 `sanitizedErrors: true` 保留统计。涉及外部操作的续发判断由插件负责。
 
 ### 展示模型思考
 

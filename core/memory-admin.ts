@@ -34,6 +34,7 @@ import {
   type SessionIndex,
 } from "./memory.ts";
 import type { Logger } from "./logger.ts";
+import { routingReceipt } from "./channel-history.ts";
 import { legacyToolPreviews, MemoryEngine, validateMemoryState } from "./memory-engine.ts";
 import { diaryContext, type DiaryContext, type DiaryEntry } from "./memory-diary.ts";
 import { contextPolicy, matchingHistory, memoryWindow } from "./session-context.ts";
@@ -1244,7 +1245,7 @@ export class MemoryAdmin {
           const receipts: Record<string, any> = {};
           if (!meta.deleted) for (const receipt of await memory.readSession(id)) {
             if (receipt.type === "channel_receipt" && receipt.channel_key === key)
-              receipts[digest(JSON.stringify([receipt.external_message_id, receipt.direction]))] = { sessionId: id, receipt };
+              receipts[digest(JSON.stringify([receipt.external_message_id, receipt.direction]))] = { sessionId: id, receipt: routingReceipt(receipt) };
           }
           routes[key] = { ...binding, sessionId: id, receipts, ...(meta.deleted ? { receiptHistoryIncomplete: true } : {}) };
         }
@@ -1264,6 +1265,9 @@ export class MemoryAdmin {
             !HASH.test(receipt.fingerprint) || messageKey !== digest(JSON.stringify([receipt.external_message_id, receipt.direction])) ||
             !["pending", "delivering", "sent", "generated", "generation_failed", "delivery_failed", "uncertain"].includes(receipt.status) ||
             (receipt.text !== undefined && typeof receipt.text !== "string") ||
+            receipt.confirmed_text !== undefined ||
+            (receipt.confirmation_only !== undefined && (receipt.confirmation_only !== true ||
+              receipt.direction !== "out" || receipt.transient || !receipt.text?.trim() || receipt.text.length > 16000)) ||
             (receipt.error !== undefined && typeof receipt.error !== "string"))
           throw new MemoryAdminError("渠道消息回执损坏，不能安全恢复记忆");
         identifier(stored.sessionId);

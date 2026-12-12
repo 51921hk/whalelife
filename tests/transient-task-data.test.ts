@@ -95,6 +95,16 @@ async function fixture(t: TestContext, options: { http?: boolean; fresh?: boolea
       run() { calls.push({ name: 'task_followup' }); return { content: 'TASK_FOLLOWUP_PRIVATE', receipt: null }; } });
     ctx.provide('probe', {
       supported: () => ctx.sessions.transientTaskData === true,
+      async setupDelivery(id) {
+        const channel = ctx.channels.register({ id: 'probe', account: 'bot', personaMode: 'active', async send() {} });
+        await channel.bind('friend', id);
+        ctx.tools.register({ name: 'task_send', description: 'Synthetic direct send', danger: 'safe',
+          schema: { text: { type: 'string' } }, run(args, session) {
+            if (!session.transientContext || !channel.supportsConfirmedText) throw Error('missing task/host capability');
+            return channel.send({ peer: 'friend', messageId: 'one', text: 'TASK_DESCRIPTOR' },
+              { signal: session.signal, confirmedText: args.text });
+          } });
+      },
       pid: () => process.pid,
       currentPersona: () => ctx.sessions.currentPersona(),
       run: input => ctx.sessions.run(input),
@@ -191,6 +201,22 @@ async function seed(f: Awaited<ReturnType<typeof fixture>>) {
   return { rows, diary, policy: (await f.app.memory.sessionMeta(f.id)).context,
     config: await readFile(join(f.root, "config/config.json"), "utf8") };
 }
+
+test("a queued task can send a real conversation via plugin RPC without retaining research or tool arguments", async t => {
+  const f = await fixture(t), text = "潮水退了，想跟你分享刚看到的海星。";
+  await f.api().setupDelivery(f.id);
+  f.model(() => f.requests.length === 1 ? reply("", [call("task_followup")])
+    : f.requests.length === 2 ? reply("", [call("task_send", { text }, "TASK_PRIVATE_CALL_ID")]) : reply());
+  await f.api().queued({ text: instruction, task: task() });
+  assert.equal(f.requests.length, 3);
+  await f.clean(material, instruction, technical, "TASK_FOLLOWUP_PRIVATE", "TASK_PRIVATE_CALL_ID");
+  f.model(() => reply("好呀"));
+  await f.app.channels.web(f.id, "我也想看", () => {});
+  const next = f.requests.at(-1).messages;
+  assert.equal(next.filter((m: any) => m.role === "assistant" && m.content.includes(text)).length, 1);
+  for (const marker of [material, instruction, technical, "TASK_FOLLOWUP_PRIVATE", "TASK_DESCRIPTOR", "TASK_PRIVATE_CALL_ID"])
+    assert.ok(!serialized(next).includes(marker));
+});
 
 test("task data reaches the first model request across plugin RPC and direct JSON replies stay transient", async t => {
   const f = await fixture(t), before = await seed(f), queries: any[] = [];
