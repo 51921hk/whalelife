@@ -9,6 +9,48 @@
       "requiredPlugins": [],
       "verifiedReleases": [
         {
+          "version": "0.27.1",
+          "hostRange": "0.1.3",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "3cb384f0425697edc489869bce3c910e13b52215",
+          "delivery": "github-release",
+          "verification": "market/official-builds.md",
+          "bundledPluginIds": [
+            "qq/gallery"
+          ],
+          "conditionalBundledPluginIds": [
+            "qq/gallery"
+          ],
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-qq/releases/download/v0.27.1/qq-0.27.1-win32-x64.wlpkg.gz",
+          "sha256": "12d6d474be5ae5a67a2d4447ee265e529339fb18fbe5b6c68c02afabff08b87f",
+          "fileCount": 2925,
+          "sizeBytes": 235691100,
+          "inventorySha256": "13d381cdba20de1ef5e6fdefc4c5179f38d589b49373610e87ac23a8e1f0a4ac"
+        },
+        {
+          "version": "0.27.1",
+          "hostRange": "0.1.3",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "3cb384f0425697edc489869bce3c910e13b52215",
+          "delivery": "inventory",
+          "verification": "market/official-builds.md",
+          "bundledPluginIds": [
+            "qq/gallery"
+          ],
+          "conditionalBundledPluginIds": [
+            "qq/gallery"
+          ],
+          "sha256": "13d381cdba20de1ef5e6fdefc4c5179f38d589b49373610e87ac23a8e1f0a4ac",
+          "fileCount": 2925,
+          "sizeBytes": 440927,
+          "recognitionOnly": true,
+          "inventoryPath": "market/inventories/13d381cdba20de1ef5e6fdefc4c5179f38d589b49373610e87ac23a8e1f0a4ac.json"
+        },
+        {
           "version": "0.27.0",
           "hostRange": "0.1.3",
           "platform": "win32",
