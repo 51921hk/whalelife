@@ -263,8 +263,8 @@ const chatPresets = [
   ["claude", "Anthropic Claude", "https://api.anthropic.com/v1", "claude-sonnet-4-6"],
 ];
 
-function openChatChooser(t: TestContext) {
-  const app = appFor(fixture(), "chat");
+function openModelChooser(t: TestContext, type = "chat") {
+  const app = appFor(fixture(), type);
   const add: any = {}, cards: any[] = [];
   let dialog: any, focused = false;
   app.content = {
@@ -283,7 +283,7 @@ function openChatChooser(t: TestContext) {
     if (previous) Object.defineProperty(globalThis, "document", previous);
     else Reflect.deleteProperty(globalThis, "document");
   });
-  for (const { id } of templatesFor("chat")) cards.push({ dataset: { template: id } });
+  for (const { id } of templatesFor(type)) cards.push({ dataset: { template: id } });
   bindModels(app);
   add.onclick();
   return { app, dialog: () => dialog, select(id: string) {
@@ -294,16 +294,30 @@ function openChatChooser(t: TestContext) {
   } };
 }
 
-test("chat chooser keeps all six existing options and limits new presets to chat", t => {
-  const { dialog } = openChatChooser(t);
+test("chat chooser identifies each provider or connection purpose and limits new presets to chat", t => {
+  const { dialog } = openModelChooser(t);
   const body = dialog().body;
   const ids = Array.from(String(body).matchAll(/<button type="button" class="service-template" data-template="([^"]+)"/g), m => m[1]);
   assert.deepEqual(ids, ["deepseek", "bailian-chat", "zhipu", "openai", "gemini", "claude", "local", "custom", "plugin"]);
   assert.match(body, /data-template="deepseek" autofocus/);
+  const subtitles = Array.from(String(body).matchAll(/<small>([^<]+)<\/small>/g), m => m[1]);
+  assert.equal(new Set(subtitles).size, ids.length);
+  assert.ok(!subtitles.includes("OpenAI 兼容接口"));
+  assert.match(subtitles[ids.indexOf("gemini")], /Google AI Studio/);
+  assert.match(subtitles[ids.indexOf("claude")], /Claude Console/);
+  assert.match(subtitles[ids.indexOf("custom")], /中转站/);
+  assert.match(subtitles[ids.indexOf("plugin")], /插件调用/);
   for (const [id, label] of chatPresets) {
     assert.ok(body.includes(label));
     assert.deepEqual(templatesFor("chat").find((item: any) => item.id === id).types, ["chat"]);
   }
+});
+
+test("embedding chooser retains its protocol labels for shared templates", t => {
+  const { body } = openModelChooser(t, "embedding").dialog();
+  assert.match(body, /<small>DashScope 原生嵌入接口<\/small>/);
+  assert.match(body, /<small>OpenAI 兼容接口<\/small>/);
+  assert.doesNotMatch(body, /OpenAI 开发者平台密钥|中转站/);
 });
 
 for (const [id, label, baseURL, example] of chatPresets) {
@@ -313,7 +327,7 @@ for (const [id, label, baseURL, example] of chatPresets) {
       requests.push({ path, ...JSON.parse(String(init.body)) });
       return Response.json(path.endsWith("/probe") ? { message: "成功", latency_ms: 2 } : { models: ["catalog-model"] });
     });
-    const { app, select, dialog } = openChatChooser(t);
+    const { app, select, dialog } = openModelChooser(t);
     const before = structuredClone(app.state.config);
     const { form, node, draft } = select(id);
     const html = renderModels(app);
@@ -398,7 +412,7 @@ test("saved providers are recognized by their precise official URL independently
 });
 
 test("switching chat presets clears draft credentials and keeps user labels, with manual entry after discovery fails", async t => {
-  const { app, select, dialog } = openChatChooser(t);
+  const { app, select, dialog } = openModelChooser(t);
   const { form, node, draft } = select("gemini");
   t.mock.method(globalThis, "fetch", async () => Response.json({ error: "未提供列表" }, { status: 404 }));
   await withFormData(async () => {
