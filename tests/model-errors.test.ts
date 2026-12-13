@@ -128,3 +128,26 @@ test("known error labels provide safe fallback reasons while an unexplained 429 
   assert.match(modelErrorMessage(429, { error: { type: "rate_limit_error", message: "insufficient balance" } }), /余额不足/,
     "an explicit quota error is not overridden by a generic rate-limit label");
 });
+
+test("BigModel distinguishes model capacity from account limits without retries or upstream echoes", async t => {
+  const provider = { base_url:"https://open.bigmodel.cn/api/paas/v4/", api_key:"synthetic-key" };
+  const cases: [number | string, RegExp][] = [
+    ["1305", /HTTP 429.*模型访问量过大.*1305/], [1302, /HTTP 429.*速率限制.*1302/], ["1308", /HTTP 429.*使用上限.*1308/],
+  ];
+  let code: number | string = "1305";
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    error:{code, message:"PRIVATE_CONTEXT synthetic-key"},
+  }, { status:429 }));
+  const send = (base_url: string) => withModelResponse({...provider, base_url}, "/chat/completions", {}, r => r.text());
+  for (const [value, label] of cases) {
+    code = value;
+    await assert.rejects(send(provider.base_url), (e: Error) => {
+      assert.match(e.message, label);
+      assert.doesNotMatch(e.message, /PRIVATE_CONTEXT|synthetic-key/);
+      return true;
+    });
+  }
+  code = "1305";
+  await assert.rejects(send("https://relay.example/api/paas/v4"), {message:"模型服务返回 HTTP 429"});
+  assert.equal(fetch.mock.callCount(), 4);
+});

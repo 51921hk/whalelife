@@ -11,6 +11,7 @@ import { Memory } from "../core/memory.ts";
 import { MemoryEngine, estimateTokens } from "../core/memory-engine.ts";
 import { diarySourceRevision } from "../core/memory-diary.ts";
 import { shortSummaryKey } from "../core/memory-lifecycle.ts";
+import { sessionContextLayout, supportsContextPrefix } from "../core/context-material.ts";
 import { ModelConfig } from "../core/model-config.ts";
 import { Sessions } from "../core/session.ts";
 import { collectTimes } from "../core/time.ts";
@@ -19,6 +20,7 @@ import { temporaryDirectory } from "./temporary-directory.ts";
 
 const google = "https://generativelanguage.googleapis.com";
 const official = google + "/v1beta/openai/";
+const bigmodel = "https://open.bigmodel.cn/api/paas/v4";
 const persona = "我是海岬，观测潮汐。\n【参考记忆】这行仍是人格正文。";
 const route = { persona: "p", permission: "off" as const, channel: "test", account: "bot", peer: "pier" };
 const noop = () => {};
@@ -67,8 +69,18 @@ async function fixture(t: TestContext) {
   return { root, logger, sessions, memory, engine, config, requests, behavior };
 }
 
-test("official Gemini retains identical persona and long history before changing turn references", async t => {
-  const f = await fixture(t);
+function testReferenceLayout(title: string, verify: (t: TestContext, f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
+  for (const [name, base, model] of [["Gemini", official, "gemini-test"], ["GLM", bigmodel, "glm-4.7-flash"]]) {
+    test("official " + name + " " + title, async t => {
+      const f = await fixture(t);
+      f.config.providers[0].base_url = base;
+      f.config.models[0].model = model;
+      await verify(t, f);
+    });
+  }
+}
+
+testReferenceLayout("retains identical persona and long history before changing turn references", async (t, f) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-09T04:00:00Z") });
   for (let i = 0; i < 32; i++) await f.memory.appendEvent({
     session: "one", type: "message", role: i % 2 ? "assistant" : "user",
@@ -199,10 +211,14 @@ for (const [label, base] of [["official Gemini", official], ["Gemini relay", "ht
   });
 }
 
-test("only official Gemini switches to a user-role reference; DeepSeek and other connections retain their layouts", async t => {
+test("official Gemini and GLM use a user-role reference; DeepSeek and other connections retain their layouts", async t => {
   const f = await fixture(t);
   const cases = [
     [google + "/v1/openai", "models/gemini-test", "user"],
+    [bigmodel + "/", "GLM-5", "user"],
+    [bigmodel, "other-model", "first"],
+    ["https://relay.example/v1", "glm-4.7", "first"],
+    ["https://api.anthropic.com/v1", "claude-sonnet-4-6", "first"],
     ["https://api.deepseek.com/v1", "deepseek-chat", "system"],
     ["https://relay.example/v1", "gemini-test", "first"],
     ["https://generativelanguage.googleapis.com.relay.example/v1beta/openai", "gemini-test", "first"],
@@ -238,8 +254,7 @@ test("a Gemini model behind a relay keeps its previously enabled trailing system
   assert.doesNotMatch(messages[0].content, /WhaleLife 本轮参考资料/);
 });
 
-test("Gemini places both legacy summaries after surviving history without repeating covered text", async t => {
-  const f = await fixture(t);
+testReferenceLayout("places both legacy summaries after surviving history without repeating covered text", async (t, f) => {
   f.config.memory = { memory_mode: "legacy", budget_tokens: 100000, long_term_enabled: false };
   await f.sessions.chat("one", "已经压缩的旧对话", noop);
   await f.sessions.chat("one", "仍在窗口的对话", noop);
@@ -258,8 +273,7 @@ test("Gemini places both legacy summaries after surviving history without repeat
   assert.doesNotMatch(JSON.stringify(messages), /已经压缩的旧对话/);
 });
 
-test("Gemini keeps diaries as sourced reference material and excludes ordinary memory from isolated tasks", async t => {
-  const f = await fixture(t);
+testReferenceLayout("keeps diaries as sourced reference material and excludes ordinary memory from isolated tasks", async (t, f) => {
   await f.sessions.chat("one", "已归档的原文", noop);
   const archived = await f.engine.contextRows("one");
   await f.engine.commitDiary("one", {
@@ -283,4 +297,44 @@ test("Gemini keeps diaries as sourced reference material and excludes ordinary m
   assert.match(isolated.at(-1).content, /本轮插件临时输入/);
   assert.match(isolated.at(-1).content, /隔离任务/);
   assert.doesNotMatch(JSON.stringify(isolated), /已归档的原文|日记里的航线|读取已有日记|共享港口|独立港口|检索标记甲/);
+});
+
+test("GLM uses the standard API only and does not opt relays or coding plans into builtin caching", () => {
+  const p = { base_url: bigmodel, model: "glm-4.7", protocol: "openai-compatible" };
+  assert.equal(sessionContextLayout(p, true, true), "glm");
+  assert.equal(supportsContextPrefix(p), true);
+  for (const base_url of [
+    "https://open.bigmodel.cn/api/coding/paas/v4", "http://open.bigmodel.cn/api/paas/v4",
+    "https://open.bigmodel.cn.relay.example/api/paas/v4", "https://user@open.bigmodel.cn/api/paas/v4",
+    "https://open.bigmodel.cn:8443/api/paas/v4", bigmodel + "?relay=x", bigmodel + "#abc", "invalid",
+  ]) {
+    assert.equal(supportsContextPrefix({ ...p, base_url }), false, base_url);
+    assert.equal(sessionContextLayout({ ...p, base_url, cache_prefix_optimized: true }, false, true), "stable");
+  }
+  assert.equal(supportsContextPrefix({ ...p, protocol: "custom" }), false);
+  assert.equal(supportsContextPrefix({ ...p, model: "glm" }), false);
+});
+
+test("GLM keeps its own tool reasoning and drops signatures belonging to Google", async t => {
+  const f = await fixture(t);
+  f.config.providers[0].base_url = bigmodel;
+  f.config.models[0].model = "glm-4.7";
+  f.config.models[0].parameters.thinking = { type: "enabled" };
+  let ran = 0;
+  f.behavior.call = async () => { ran++; return {ok:true, result:"潮位记录"}; };
+  const call = {index:0, id:"tide-glm", type:"function", function:{name:"record_tide",arguments:"{}"},
+    extra_content:{google:{thought_signature:"not-google"}}};
+  f.behavior.delta = () => f.requests.length === 1
+    ? { reasoning_content: "private tool reasoning", tool_calls: [call] } : { content: "已记录。" };
+  await f.sessions.chat("one", "请记录潮位", noop, undefined, undefined, { ...route, permission:"full" });
+  assert.equal(ran, 1);
+  const next = f.requests[1].messages;
+  assert.equal(next.at(-2).reasoning_content, "private tool reasoning");
+  assert.equal(next.at(-2).tool_calls[0].extra_content, undefined);
+  assert.equal(next.at(-1).tool_call_id, "tide-glm");
+  assert.doesNotMatch(JSON.stringify(await f.memory.readSession("one")), /private tool reasoning|not-google/);
+  f.behavior.delta = () => ({ tool_calls: [call] });
+  await assert.rejects(f.sessions.chat("one", "再次记录", noop, undefined, undefined, { ...route, permission:"full" }),
+    /reasoning_content/);
+  assert.equal(ran, 1);
 });

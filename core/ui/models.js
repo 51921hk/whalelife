@@ -46,6 +46,16 @@ const templates = [
     mark: "百",
   },
   {
+    id: "zhipu",
+    label: "智谱 GLM",
+    types: ["chat"],
+    protocol: "openai-compatible",
+    base_url: "https://open.bigmodel.cn/api/paas/v4",
+    example: "glm-5.4",
+    note: "使用智谱开放平台的通用接口和 API Key。请填写账号可用的 GLM 模型 ID。",
+    mark: "智",
+  },
+  {
     id: "openai",
     label: "OpenAI",
     types: ["chat", "embedding"],
@@ -54,6 +64,27 @@ const templates = [
     example: "",
     note: "填写 OpenAI API 提供的模型名称。嵌入模型和对话模型分开配置。",
     mark: "O",
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    types: ["chat"],
+    protocol: "openai-compatible",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    alternateUrls: ["https://generativelanguage.googleapis.com/v1/openai"],
+    example: "gemini-4-hydrogen",
+    note: "使用 Google AI Studio 的 Gemini API Key。可从列表添加模型，也可填写可用的 Gemini 模型 ID。",
+    mark: "G",
+  },
+  {
+    id: "claude",
+    label: "Anthropic Claude",
+    types: ["chat"],
+    protocol: "openai-compatible",
+    base_url: "https://api.anthropic.com/v1",
+    example: "claude-sonnet-4-6",
+    note: "使用 Claude Console 的工作区 API Key。Claude 的 OpenAI 兼容接口不支持提示缓存。",
+    mark: "C",
   },
   {
     id: "local",
@@ -86,6 +117,7 @@ const templates = [
     mark: "+",
   },
 ];
+const providerLabel = (template) => template.label.split(" · ")[0];
 export const templatesFor = (type) =>
   templates.filter((t) => t.types.includes(type));
 function issueFor(config, model) {
@@ -111,7 +143,13 @@ function inferTemplate(provider, type) {
   if (!["openai-compatible", "dashscope"].includes(provider.protocol)) return "plugin";
   if (provider.protocol === "dashscope") return "dashscope";
   try {
-    const h = new URL(provider.base_url).hostname;
+    const url = new URL(provider.base_url);
+    const endpoint = url.href.replace(/\/$/, "");
+    const exact = templatesFor(type).find((t) =>
+      t.protocol === provider.protocol && (t.base_url === endpoint || t.alternateUrls?.includes(endpoint)),
+    );
+    if (exact) return exact.id;
+    const h = url.hostname;
     if (h === "api.deepseek.com" && type === "chat") return "deepseek";
     if (h === "api.openai.com") return "openai";
     if (h.includes("dashscope") && type === "chat") return "bailian-chat";
@@ -316,7 +354,9 @@ function cachePanelBody(app, d) {
     : !enabled ? "请先启用并保存此模型和服务连接。" : "免费查看本机聊天记录，不调用模型，也不更改设置。";
   return `<div class="settings-section-title"><h3>提示缓存</h3><button type="button" class="btn small" data-cache-action="inspect" ${locked || state.busy ? "disabled" : ""}>检查缓存效果</button></div>
     <p class="hint" data-cache-hint>${hint}</p>
-    <p>聊天时，之前的对话会随新消息一起发送。有些服务商会对重复的开头少收费。把历史放在前面、每轮变化的时间放在后面，可能省下这部分输入费用。</p>
+    <p>${provider && inferTemplate(provider, saved.type) === "claude"
+      ? "此处可查看本机已有的用量记录。Claude 原生提示缓存需要使用原生接口。"
+      : "聊天时，之前的对话会随新消息一起发送。有些服务商会对重复的开头少收费。把历史放在前面、每轮变化的时间放在后面，可能省下这部分输入费用。"}</p>
     <p>已保存的连接和模型 · ${e(provider?.name || saved.provider)} / ${e(saved.name)}（${e(saved.model)}）</p>
     <div data-cache-details ${locked || state.busy ? "hidden" : ""}>${cacheDetails(state.report, state.result)}</div>
     <p class="connection-result ${state.error ? "error" : ""}" role="status">${e(state.error || state.busy || "")}</p>
@@ -516,7 +556,7 @@ function renderConnectionModels(app, d) {
   const models = visibleModels(app.state.config, d.type).filter(
     (m) => m.provider === d.providerId,
   );
-  return `<section class="connection-models"><div class="settings-section-title"><h3>已配置的模型 <span class="badge">${models.length}</span></h3><div class="row"><button type="button" class="btn small tonal" data-fetch-models ${!["openai-compatible", "dashscope"].includes(d.protocol) ? 'disabled title="此协议请自定义添加模型，或使用对应插件获取模型列表"' : ""}>${icon("download")}获取模型列表</button><button type="button" class="btn small" data-custom-model>${icon("plus")}自定义模型</button></div></div>${d.protocol === "dashscope" ? '<p class="hint">此连接使用百炼原生嵌入接口，获取文本嵌入模型。千问对话和识图模型请在“对话”中配置百炼兼容接口。</p>' : ""}${models.map((m) => `<button type="button" class="configured-model ${d.id === m.id ? "selected" : ""}" data-edit-model="${e(m.id)}"><span><strong>${e(m.name)}</strong><small>${e(m.model)}</small></span><span class="badge ${m.enabled ? "green" : ""}">${m.enabled ? "已启用" : "已停用"}</span>${app.state.config.bindings[d.type] === m.id ? '<span class="badge">当前使用</span>' : ""}<span class="btn small link">编辑 ${icon("sliders")}</span></button>`).join("") || '<p class="muted">填写下方连接后，获取模型列表并勾选添加，也可手动填写模型。</p>'}</section>`;
+  return `<section class="connection-models"><div class="settings-section-title"><h3>已配置的模型 <span class="badge">${models.length}</span></h3><div class="row"><button type="button" class="btn small tonal" data-fetch-models ${!["openai-compatible", "dashscope"].includes(d.protocol) ? 'disabled title="此协议请自定义添加模型，或使用对应插件获取模型列表"' : ""}>${icon("download")}获取模型列表</button><button type="button" class="btn small" data-custom-model>${icon("plus")}自定义模型</button></div></div><div id="model-list-error" class="form-error" role="alert"></div>${d.protocol === "dashscope" ? '<p class="hint">此连接使用百炼原生嵌入接口，获取文本嵌入模型。千问对话和识图模型请在“对话”中配置百炼兼容接口。</p>' : ""}${models.map((m) => `<button type="button" class="configured-model ${d.id === m.id ? "selected" : ""}" data-edit-model="${e(m.id)}"><span><strong>${e(m.name)}</strong><small>${e(m.model)}</small></span><span class="badge ${m.enabled ? "green" : ""}">${m.enabled ? "已启用" : "已停用"}</span>${app.state.config.bindings[d.type] === m.id ? '<span class="badge">当前使用</span>' : ""}<span class="btn small link">编辑 ${icon("sliders")}</span></button>`).join("") || '<p class="muted">填写下方连接后，获取模型列表并勾选添加，也可手动填写模型。</p>'}</section>`;
 }
 export function configWithModels(next, d, choices) {
   if (d.isNew && !d.model.trim()) {
@@ -577,7 +617,7 @@ async function fetchModels(app, form, d) {
   const version = d.version;
   const button = form.querySelector("[data-fetch-models]");
   button.disabled = true;
-  const errorBox = form.querySelector("#connection-error");
+  const errorBox = form.querySelector("#model-list-error");
   errorBox.textContent = "";
   try {
     const { provider } = payloadFor(d);
@@ -616,16 +656,18 @@ async function fetchModels(app, form, d) {
       });
     };
   } catch (error) {
-    errorBox.textContent = error.message;
+    if (app.state.modelDraft !== d || d.version !== version) return;
+    errorBox.textContent = `获取模型列表失败（${error.message}）。也可点击“自定义模型”手动填写模型 ID。`;
   } finally {
     button.disabled = false;
   }
 }
 function customModel(app, form, d) {
   capture(form, d);
+  const example = templates.find((t) => t.id === d.template)?.example;
   app.dialog(
     "在此连接中添加模型",
-    `<label for="custom-model-id">模型 ID</label><input id="custom-model-id" name="model" required maxlength="300" placeholder="服务商提供的实际模型名称"><label for="custom-model-name">显示名称（可选）</label><input id="custom-model-name" name="name" maxlength="200"><p>使用当前连接的地址和密钥。添加后可在模型列表中编辑参数${d.type === "embedding" ? "并检测嵌入维度" : ""}。</p>`,
+    `<label for="custom-model-id">模型 ID</label><input id="custom-model-id" name="model" required maxlength="300" placeholder="${e(example || "服务商提供的实际模型名称")}"><label for="custom-model-name">显示名称（可选）</label><input id="custom-model-name" name="name" maxlength="200"><p>使用当前连接的地址和密钥。添加后可在模型列表中编辑参数${d.type === "embedding" ? "并检测嵌入维度" : ""}。</p>`,
     async (data) =>
       addModels(app, d, [
         {
@@ -664,6 +706,7 @@ function markDirty(app, form, d) {
   form.querySelector("#draft-state").textContent = "有未保存的修改";
   form.querySelector("#connection-save").disabled = false;
   form.querySelector("#connection-result").textContent = "";
+  form.querySelector("#model-list-error").textContent = "";
   form.querySelector("#connection-error").textContent = "";
 }
 function refreshCompatibilityButton(app) {
@@ -789,11 +832,18 @@ export function bindModels(app) {
       form.querySelector("[data-clear-compatibility]").disabled = true;
     });
   }
+  const previousTemplate = templates.find((t) => t.id === d.template);
   form.querySelector("[name=template]").onchange = () => {
     const t = templates.find((t) => t.id === form.elements.template.value);
     if (!t) return;
     capture(form, d);
     d.compatibilityRun?.abort();
+    if (d.isNew && d.type === "chat" && previousTemplate) {
+      const before = providerLabel(previousTemplate);
+      const after = providerLabel(t);
+      if (d.providerName === before) d.providerName = after;
+      if (d.name === `${before} 对话`) d.name = `${after} 对话`;
+    }
     d.protocol = t.protocol;
     d.base_url = t.base_url;
     d.api_key = "";
@@ -806,6 +856,7 @@ export function bindModels(app) {
     d.compatibilityMessage = "";
     if (d.protocol !== "openai-compatible") d.reasoningCompatibility = null;
     app.render();
+    root.querySelector("#setting-template")?.focus();
   };
   const protocolInput = form.querySelector("[name=protocol]");
   if (protocolInput) protocolInput.onchange = () => { markDirty(app, form, d); app.render(); };
@@ -1111,26 +1162,26 @@ function chooseTemplate(app) {
   const label = type === "embedding" ? "嵌入" : "对话";
   app.dialog(
     `新增${label}配置`,
-    `<p class="template-intro">选择提供${label}模型的服务，然后填写连接参数。</p><div class="service-template-grid">${templatesFor(
+    `<p class="template-intro">选择提供${label}模型的服务，然后填写连接参数。</p><div class="service-template-grid${type === "chat" ? " chat-templates" : ""}">${templatesFor(
       type,
     )
       .map(
-        (t) =>
-          `<button type="button" class="service-template" data-template="${t.id}"><span class="connection-logo ${t.id === "dashscope" ? "bailian" : ""}">${e(t.mark)}</span><strong>${e(t.label)}</strong><small>${t.protocol === "dashscope" ? "DashScope 原生嵌入接口" : t.protocol === "openai-compatible" ? "OpenAI 兼容接口" : "由插件解释协议"}</small>${icon("arrow")}</button>`,
+        (t, index) =>
+          `<button type="button" class="service-template" data-template="${t.id}"${index === 0 ? " autofocus" : ""}><span aria-hidden="true" class="connection-logo ${t.id === "dashscope" ? "bailian" : ""}">${e(t.mark)}</span><strong>${e(type === "chat" ? providerLabel(t) : t.label)}</strong><small>${t.protocol === "dashscope" ? "DashScope 原生嵌入接口" : t.protocol === "openai-compatible" ? "OpenAI 兼容接口" : "由插件解释协议"}</small>${icon("arrow")}</button>`,
       )
       .join("")}</div>`,
     null,
   );
   document.querySelectorAll("[data-template]").forEach(
     (b) =>
-      (b.onclick = () => {
+      (b.onclick = (event) => {
         const t = templates.find((t) => t.id === b.dataset.template);
         app.state.modelDraft = {
           id: uid("model"),
           providerId: uid("provider"),
           type,
-          name: `${t.label.split(" · ")[0]} ${label}`,
-          providerName: t.label.split(" · ")[0],
+          name: `${providerLabel(t)} ${label}`,
+          providerName: providerLabel(t),
           model: "",
           template: t.id,
           protocol: t.protocol,
@@ -1151,6 +1202,7 @@ function chooseTemplate(app) {
         };
         app.closeDialog();
         app.render();
+        if (event?.detail === 0) app.content.querySelector("#setting-providerName")?.focus();
       }),
   );
 }

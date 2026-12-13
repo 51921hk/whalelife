@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { isOfficialClaude } from "./claude-compat.ts";
 import { contextFrame } from "./context-material.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import { LLM } from "./llm.ts";
@@ -65,6 +66,8 @@ function requestSettings(provider: any) {
   if (!provider?.model || provider.enabled === false || (provider.type !== undefined && provider.type !== "chat") ||
       (provider.protocol ?? "openai-compatible") !== "openai-compatible")
     reason = "请选择已启用的 OpenAI 兼容对话模型。";
+  else if (isOfficialClaude(provider))
+    reason = "Claude 官方 OpenAI 兼容接口不支持提示缓存，不提供付费缓存对照测试。";
   else if (!object(parameters) || parameters.max_completion_tokens !== undefined && parameters.max_tokens !== undefined)
     reason = "模型参数无效或同时配置了两种输出上限，无法保证测试的请求范围。";
   else {

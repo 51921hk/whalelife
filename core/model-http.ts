@@ -3,6 +3,8 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { ProxyAgent } from "undici";
+import { glmRateLimitReason } from "./glm-compat.ts";
+import { claudeModelListHeaders } from "./claude-compat.ts";
 import { randomUUID } from "node:crypto";
 import type { Diagnostics } from "./diagnostics.ts";
 
@@ -316,6 +318,7 @@ export async function withModelResponse<T>(
   };
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    ...claudeModelListHeaders(provider, endpoint),
   };
   if (provider.api_key) headers.Authorization = `Bearer ${provider.api_key}`;
   try {
@@ -347,6 +350,8 @@ export async function withModelResponse<T>(
       let body: unknown;
       try { body = await boundedErrorBody(response, capture?.trace); } catch { /* retain the HTTP status on truncated/erroring bodies */ }
       checkAbort();
+      const limit = response.status === 429 && glmRateLimitReason(provider, body);
+      if (limit) throw new ModelRequestError("模型服务返回 HTTP 429：" + limit);
       throw upstreamModelError(response.status, body, provider.api_key,
         response.headers.get("x-request-id") ?? response.headers.get("request-id"));
     }
