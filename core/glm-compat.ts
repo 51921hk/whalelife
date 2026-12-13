@@ -17,6 +17,19 @@ export function isOfficialGLM(provider?: GLMConnection): boolean {
   return typeof provider?.model === "string" && /^glm-\S+$/i.test(provider.model) && standardEndpoint(provider);
 }
 
+// https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash
+// Sessions already return each tool call's original reasoning within this turn.
+// Keep caller overrides, plugin requests and other models untouched.
+export function glmToolProvider<T extends GLMConnection & { parameters?: Record<string, unknown>; reasoning_compatibility?: unknown }>(provider: T) {
+  if (!isOfficialGLM(provider) || provider.model?.toLowerCase() !== "glm-5.3-flash" || provider.reasoning_compatibility)
+    return provider;
+  const thinking = provider.parameters?.thinking;
+  if (thinking !== undefined && (!thinking || typeof thinking !== "object" ||
+    !("type" in thinking) || thinking.type !== "enabled" || "clear_thinking" in thinking)) return provider;
+  return { ...provider, parameters: { ...provider.parameters,
+    thinking: { ...thinking, type: "enabled", clear_thinking: false } } };
+}
+
 // https://docs.bigmodel.cn/cn/api/api-code
 // Do not turn every 429 into a quota error or forward arbitrary provider text.
 export function glmRateLimitReason(provider: GLMConnection, body: unknown) {

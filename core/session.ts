@@ -7,6 +7,7 @@ import { conversationRows } from "./channel-history.ts";
 import { channelFailureReason } from "./channel-errors.ts";
 import { storageFailureDetails } from "./storage-errors.ts";
 import { thinkingToolHistory } from "./llm.ts";
+import { glmToolProvider } from "./glm-compat.ts";
 import { reasoningLanguageMessages } from "./reasoning-language.ts";
 import { EmptyModelResponseError } from "./model-response-error.ts";
 import { requestsProtocolExample, ToolProtocolStream } from "./tool-protocol-stream.ts";
@@ -758,7 +759,7 @@ export class Sessions {
         let reply;
         try {
           reply = await llm.chat({
-            provider: p.provider, messages, tools: activeTools,
+            provider: activeTools.length ? glmToolProvider(p.provider) : p.provider, messages, tools: activeTools,
             onChunk: channelPictures.length ? undefined : stream?.push ?? onChunk, signal: requestSignal,
             ...(showReasoning && route?.onReasoning && {
               onReasoning: (text: string, replace?: boolean) => route.onReasoning!(text, round + 1, replace),
@@ -766,6 +767,7 @@ export class Sessions {
             ...(channelPictures.length && { privateChannelImages: true }),
             ...(task && { privateTaskData: true }),
           }, this.services.toolOrder);
+          frame.markSent(requestTime);
         } catch (error) {
           requestSignal.throwIfAborted();
           // Retry only this rejected model request. Earlier tool calls and their results stay in the frame.

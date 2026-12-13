@@ -180,9 +180,15 @@ flowchart LR
 
 当前记忆机制连接已验证的 DeepSeek 官方 HTTPS 接口时，固定人格和指导、有效日记、完整有效历史放在前面。会变化的共享与独立事实、当轮检索、交流来源和实时时间放在历史之后、本轮输入之前。工具续轮仅更新已有消息中的时间。事实仍作为参考背景，当前人格优先。
 
-通过 Google 官方 OpenAI 兼容接口使用 Gemini，或通过智谱国内标准 API 使用 GLM 时，开头的一条 system 消息保留人格和固定规则，接下来是历史。事实、日记或旧摘要、检索结果、来源和当轮时间由主干作为独立参考消息插在历史与实际输入之间。工具续轮刷新同一条参考消息的时间。实际输入保留原来的发言人和图片。
+通过 Google 官方 OpenAI 兼容接口使用 Gemini，或通过智谱国内标准 API 使用 GLM 时，开头的一条 system 消息保留人格和固定规则。事实、旧摘要、检索结果、来源和当轮时间由主干作为独立参考消息插在历史与实际输入之间。实际输入保留原来的发言人和图片。Gemini 把日记放在本轮参考资料中，工具续轮刷新原参考消息的时间。
 
-智谱入口使用 `https://open.bigmodel.cn/api/paas/v4`，仅在官方标准地址、OpenAI 兼容协议及 `glm-` 模型 ID 同时匹配时启用内置排列。原有自定义配置满足相同条件也会生效。Coding Plan 和中转服务保留各自的配置。主干按[智谱返回的缓存用量](https://docs.bigmodel.cn/cn/guide/capabilities/cache)读取 `usage.prompt_tokens_details.cached_tokens`。实际命中取决于服务端和重复前缀的长度。切换工具、权限、人格或裁剪历史都可能缩短可复用的前缀。
+智谱入口使用 `https://open.bigmodel.cn/api/paas/v4`。仅在官方标准地址、OpenAI 兼容协议及 `glm-` 模型 ID 同时匹配时启用内置排列。原有自定义配置满足相同条件也会生效。Coding Plan 和中转服务保留各自的配置。
+
+- GLM 有未归档历史时，有效日记作为独立的 user 角色参考资料放在历史前。这样历史增长或本轮检索变化时，开头的日记仍然相同。无未归档历史时日记仍随本轮资料提供。每轮重新读取有效内容，不保留失效的日记或上轮检索。
+- 同一任务内，GLM 续轮保留已经发送的消息。时间或交流间隔变化时，在完整工具批次之后追加主干时间提示，最新时间优先。提示参与上下文预算，不写入会话记忆。
+- 在带工具的主干会话中，`glm-5.3-flash` 默认采用[智谱推荐的保留式思考](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash)，即 `thinking.type=enabled`、`thinking.clear_thinking=false`。尊重用户指定的开关和自定义思考字段映射。工具调用的思考内容仅在本轮按协议回传，不为缓存跨轮保存或重放。插件直接调用模型时保留自己的参数。
+
+主干按[智谱返回的缓存用量](https://docs.bigmodel.cn/cn/guide/capabilities/cache)读取 `usage.prompt_tokens_details.cached_tokens`。跨请求比较时，用命中 token 总数除以输入 token 总数，区分首轮与续轮。服务端复用情况、前缀长度、模型、人格、工具、权限、日记重建及历史截取都会影响结果。没有固定命中率保证。
 
 Claude 入口使用 Anthropic 的 [OpenAI 兼容接口](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)，支持对话及工具调用。该接口不支持提示缓存，因此只提供本机用量检查。专属模型列表请求和服务识别集中在 [claude-compat.ts](../core/claude-compat.ts)。后续接入原生 Messages 协议时需要独立处理消息块、缓存控制、流式事件和读写缓存计量。
 
