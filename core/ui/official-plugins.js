@@ -19,7 +19,7 @@ function upgradeLink(url) {
 
 function actionButton(state, plugin, action) {
   const install = action === "install";
-  const verb = install ? "安装" : "卸载";
+  const verb = !install ? "卸载" : plugin.version ? "安装" : "查看安装条件";
   const label = !install && state.removalPreview === plugin.runtimeId ? "核对中…" : state.officialBusy === plugin.id ? verb + "中…" : verb;
   return `<button type="button" class="btn small ${install ? "tonal" : "official-remove"}" data-official-id="${e(plugin.id)}" data-official-action="${action}" aria-label="${e(verb + " " + plugin.name)}" ${state.officialBusy || state.removalPreview ? "disabled" : ""}>${label}</button>`;
 }

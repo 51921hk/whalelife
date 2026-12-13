@@ -56,11 +56,14 @@ export function messageTime(row: any, zone: string) {
   }
   return timeLabel(row?.ts, zone) + "（原时区未记录）";
 }
+export function exchangeGap(then: number | null, now: number) {
+  const elapsed = then === null ? null : now - then;
+  return elapsed === null ? "未知" : elapsed < 0 ? "时间记录异常" : elapsed < 60000 ? "不足1分钟" :
+    elapsed < 3600000 ? `约${Math.floor(elapsed / 60000)}分钟` : elapsed < 86400000 ? `约${Math.floor(elapsed / 3600000)}小时` : `约${Math.floor(elapsed / 86400000)}天`;
+}
 export function timeContext(zone: string, received: string, history: any[], now = Date.now()) {
   const t = clock(zone, now), last = history.findLast(row => row.type === "message" && ["user", "assistant"].includes(row.role));
-  const then = timestamp(last?.ts), elapsed = then === null ? null : now - then;
-  const gap = elapsed === null ? "未知" : elapsed < 0 ? "时间记录异常" : elapsed < 60000 ? "不足1分钟" :
-    elapsed < 3600000 ? `约${Math.floor(elapsed / 60000)}分钟` : elapsed < 86400000 ? `约${Math.floor(elapsed / 3600000)}小时` : `约${Math.floor(elapsed / 86400000)}天`;
+  const gap = exchangeGap(timestamp(last?.ts), now);
   return `【主干时间】当前 ${t.local} ${t.weekday}（${t.timezone}，${t.offset}）；本条消息 ${timeLabel(received, zone)}；距本会话上次交流${gap}。`;
 }
 export function collectTimes(previous: any, rows: any[]) {

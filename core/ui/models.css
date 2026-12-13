@@ -234,6 +234,12 @@
   width: 100%;
   margin-top: 12px;
 }
+#model-list-error:empty {
+  display: none;
+}
+.connection-models .settings-section-title .row {
+  flex-wrap: wrap;
+}
 .connection-models .settings-section-title {
   flex-wrap: wrap;
   gap: 12px;
@@ -588,18 +594,26 @@
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+dialog:has(.chat-templates) {
+  width: min(760px, calc(100vw - 32px));
+}
+.service-template-grid.chat-templates {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
 .service-template {
   position: relative;
   display: grid;
-  grid-template-columns: 36px 1fr;
+  grid-template-columns: 36px minmax(0, 1fr);
   gap: 4px 12px;
+  overflow-wrap: anywhere;
   border: 1px solid #e0e4ee;
   border-radius: 10px;
   padding: 18px 14px;
   text-align: left;
   background: white;
 }
-.service-template:hover {
+.service-template:hover,
+.service-template:focus-visible {
   border-color: var(--accent);
   background: #faf9ff;
 }
@@ -611,7 +625,7 @@
   align-self: end;
 }
 .service-template small {
-  color: #7a8394;
+  color: #646e80;
   font-size: 11px;
 }
 .service-template > .icon {
@@ -716,6 +730,21 @@
   }
   .service-template-grid {
     grid-template-columns: 1fr;
+  }
+  .chat-templates .service-template {
+    padding: 11px 14px;
+  }
+}
+@media (max-width: 520px) {
+  dialog:has(.chat-templates) :is(.dialog-head, .dialog-body, .dialog-foot) {
+    padding: 12px 16px;
+  }
+  .service-template-grid.chat-templates {
+    gap: 8px;
+  }
+  .chat-templates .service-template {
+    padding: 5px 12px;
+    row-gap: 0;
   }
 }
 @media (min-width: 761px) {

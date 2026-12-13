@@ -138,8 +138,22 @@ test("dependency-blocked uninstall opens a dismissible explanation and sends no 
   assert.deepEqual(ui.posts, []);
 });
 
+test("an unavailable local version offers install conditions and explains them only on click", async t => {
+  const row = { ...gallery, version: null, action: null, planKey: "", reason: "暂无适用于 Linux x64 的发行包。" };
+  const html = shelfHtml(row);
+  assert.match(html, /aria-label="查看安装条件 图库"[^>]*>查看安装条件<\/button>/);
+  assert.doesNotMatch(html, /Linux x64/);
+  const ui = controller(t, row);
+  await ui.click();
+  assert.match(ui.dialogs[0].body, /Linux x64/);
+  assert.ok(!ui.dialogs[0].confirm);
+  assert.deepEqual(ui.posts, []);
+  assert.match(shelfHtml({ ...installed, version: null }), /aria-label="卸载 图库"/);
+});
+
 test("a blocked install offers a safe upgrade link only after the click", async t => {
   const row = { ...dependent, action: null, planKey: "", reason: "请先升级网上冲浪", upgradeUrl: "https://github.com/example/surf" };
+  assert.match(shelfHtml(row), /aria-label="安装 B 站"/);
   assert.doesNotMatch(shelfHtml(row), /请先升级|github\.com\/example\/surf/);
   const ui = controller(t, row);
   await ui.click();

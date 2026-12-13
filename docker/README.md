@@ -141,5 +141,6 @@ docker run -d --name whalelife --restart unless-stopped -p 9270:9270 \
 | 一直要求登录或提示密码错误 | 密码在 `config/config.json` 的 `web.password`；改完重启容器 |
 | 容器启动后马上退出 | `docker compose logs` 看最后几行；常见原因是数据目录被只读挂载、宿主目录被其他进程占用，或 `config.json` 不是合法 JSON |
 | 端口被占用 | 改 `ports` 左侧的宿主机端口，例如 `"19270:9270"`，容器内仍是 9270 |
-| 插件装不上 | 插件从 GitHub 下载，容器需要能访问外网 |
+| 商店提示平台没有已验证的发行包 | 查看[Linux 安装范围](../market/official-builds.md#linux-安装范围)。官方插件首次安装使用镜像随附清单，旧镜像请按上文升级并保留原数据卷。 |
+| 插件下载失败 | 检查容器能否访问 GitHub 和发行附件下载站点。 |
 | 想换访问密码 | 设置 `WHALELIFE_WEB_PASSWORD` 后重启，或在 `config/config.json` 改 `web.password` |

@@ -48,6 +48,28 @@ async function fixture(t: TestContext, broken = false, required = "1.0.0", paren
   return { root, runtime, manager, get, apply, create, createParent, parentFiles: parent.files, packages: [parent, child] };
 }
 
+test("platform hints list only distinct installable targets and distinguish host version limits", async t => {
+  const f = await fixture(t);
+  const entry = f.packages[0].entry, local = entry.verifiedReleases[0];
+  const plan = async (verifiedReleases: PackageRelease[], community = false) =>
+    (await new OfficialPlugins(f.runtime, [{ ...entry, verifiedReleases, community }]).list()).plugins[0];
+  const names = new Map([["linux", "Linux"], ["win32", "Windows"], ["darwin", "macOS"]]);
+  const arch = process.arch === "arm64" ? "x64" : "arm64";
+  const other = [...names.keys()].map(platform => ({ ...local, platform, arch }));
+  const blocked = await plan([...other, ...other, { ...local, recognitionOnly: true },
+    { ...local, platform: "freebsd", arch, hostRange: "99.0.0" }]);
+  assert.equal(blocked.action, null);
+  assert.equal(blocked.version, null);
+  assert.equal(blocked.reason, "WhaleLife 运行在 " + (names.get(process.platform) ?? process.platform) + " " + process.arch +
+    " 上，暂无适用的发行包。已验证平台为 Linux " + arch + "、Windows " + arch + "、macOS " + arch + "。");
+  assert.match((await plan([{ ...local, hostRange: "99.0.0" }])).reason, /当前 WhaleLife 版本/);
+  assert.doesNotMatch((await plan([{ ...local, recognitionOnly: true }])).reason, /当前 WhaleLife 版本|已验证平台/);
+  const wildcard = await plan([{ ...local, platform: "any", arch },
+    { ...local, platform: process.platform === "linux" ? "win32" : "linux", arch: "any" }], true);
+  assert.match(wildcard.reason, /任意系统 (x64|arm64)、(Linux|Windows)（不限架构）/);
+  assert.equal((await plan([...other, local])).action, "install");
+});
+
 test("official removal backs up the confirmed local programs and preserves custom data directories across reinstall", async t => {
   const f = await fixture(t);
   const entry = {...f.packages[0].entry, preserve:["media/library"]};

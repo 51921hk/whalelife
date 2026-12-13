@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
 test("overview counts usable models and running extensions consistently with navigation and plugins", async () => {
@@ -145,6 +145,7 @@ function formHarness(app: any) {
   const values = new Map<string, string>();
   for (const key of [
     "name",
+    "providerName",
     "template",
     "base_url",
     "api_key",
@@ -184,7 +185,7 @@ function formHarness(app: any) {
   app.content = {
     querySelectorAll: () => [],
     querySelector: (selector: string) =>
-      selector === "#connection-form" ? form : selector === "[data-fetch-models]" ? node(selector) : null,
+      selector === "#connection-form" ? form : ["[data-fetch-models]", "[data-custom-model]"].includes(selector) ? node(selector) : null,
   };
   app.configDraft = () => structuredClone(app.state.config);
   app.render = () => {};
@@ -254,6 +255,175 @@ test("DashScope discovery button works and opens a selectable list without silen
   assert.equal(added.type, "embedding");
   assert.equal(saved.providers.length, 3);
   assert.equal(app.state.modelSelection, added.id);
+});
+
+const chatPresets = [
+  ["zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-5.4"],
+  ["gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-hydrogen"],
+  ["claude", "Anthropic Claude", "https://api.anthropic.com/v1", "claude-sonnet-4-6"],
+];
+
+function openChatChooser(t: TestContext) {
+  const app = appFor(fixture(), "chat");
+  const add: any = {}, cards: any[] = [];
+  let dialog: any, focused = false;
+  app.content = {
+    querySelectorAll: (selector: string) => selector === "[data-add]" ? [add] : [],
+    querySelector: (selector: string) => selector === "#setting-providerName" ? { focus() { focused = true; } } : null,
+  };
+  app.dialog = (title: string, body: string, save: any) => { dialog = { title, body, save }; };
+  app.closeDialog = () => { dialog = null; };
+  app.render = () => {};
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    querySelectorAll: (selector: string) => selector === "[data-template]" ? cards : [],
+    querySelector: () => ({}),
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+  for (const { id } of templatesFor("chat")) cards.push({ dataset: { template: id } });
+  bindModels(app);
+  add.onclick();
+  return { app, dialog: () => dialog, select(id: string) {
+    cards.find((b) => b.dataset.template === id).onclick({ detail: 0 });
+    assert.equal(dialog, null);
+    assert.equal(focused, true);
+    return formHarness(app);
+  } };
+}
+
+test("chat chooser keeps all six existing options and limits new presets to chat", t => {
+  const { dialog } = openChatChooser(t);
+  const body = dialog().body;
+  const ids = Array.from(String(body).matchAll(/<button type="button" class="service-template" data-template="([^"]+)"/g), m => m[1]);
+  assert.deepEqual(ids, ["deepseek", "bailian-chat", "zhipu", "openai", "gemini", "claude", "local", "custom", "plugin"]);
+  assert.match(body, /data-template="deepseek" autofocus/);
+  for (const [id, label] of chatPresets) {
+    assert.ok(body.includes(label));
+    assert.deepEqual(templatesFor("chat").find((item: any) => item.id === id).types, ["chat"]);
+  }
+});
+
+for (const [id, label, baseURL, example] of chatPresets) {
+  test(`${label} offers an editable draft, model discovery and an explicit probe without auto-saving or adding the example`, async t => {
+    const requests: any[] = [];
+    t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+      requests.push({ path, ...JSON.parse(String(init.body)) });
+      return Response.json(path.endsWith("/probe") ? { message: "成功", latency_ms: 2 } : { models: ["catalog-model"] });
+    });
+    const { app, select, dialog } = openChatChooser(t);
+    const before = structuredClone(app.state.config);
+    const { form, node, draft } = select(id);
+    const html = renderModels(app);
+    assert.equal(draft.providerName, label);
+    assert.equal(draft.base_url, baseURL);
+    assert.equal(draft.protocol, "openai-compatible");
+    assert.equal(draft.model, "");
+    assert.equal(draft.api_key, "");
+    assert.ok(html.includes(`placeholder="${example}"`));
+    assert.doesNotMatch(html, /data-(?:probe-draft|fetch-models)\s+disabled/);
+    if (id === "claude") assert.match(html, /兼容接口不支持提示缓存/);
+    assert.equal(requests.length, 0);
+    const saves: any[] = [];
+    app.saveConfig = async (next: any) => { saves.push(next); };
+    await withFormData(async () => {
+      form.values.set("api_key", "synthetic-key");
+      form.oninput();
+      await node("[data-fetch-models]").onclick();
+      assert.match(dialog().body, /value="catalog-model"/);
+      assert.equal(saves.length, 0);
+      form.values.set("model", "manual-model");
+      form.oninput();
+      await node("[data-probe-draft]").onclick();
+      assert.match(node("#connection-result").textContent, /成功/);
+      assert.equal(saves.length, 0);
+      await form.onsubmit({ preventDefault() {} });
+    });
+    assert.deepEqual(requests.map(r => r.path), ["/api/model-config/models/draft", "/api/model-config/probe"]);
+    assert.equal(requests[1].model.model, "manual-model");
+    assert.deepEqual(requests[1].model.parameters, {});
+    for (const provider of [...requests.map(r => r.provider), ...saves.map(s => s.providers.at(-1))]) {
+      assert.equal(provider.base_url, baseURL);
+      assert.equal(provider.protocol, "openai-compatible");
+      assert.equal(provider.api_key, "synthetic-key");
+      assert.equal(provider.id, draft.providerId);
+    }
+    assert.equal(saves.length, 1);
+    assert.deepEqual(saves[0].models.slice(before.models.length).map((m: any) => m.model), ["manual-model"]);
+    assert.deepEqual(saves[0].bindings, before.bindings);
+    assert.deepEqual(app.state.config, before);
+  });
+}
+
+test("saved providers are recognized by their precise official URL independently of model or connection names", async () => {
+  const cases = [
+    ...chatPresets.map(([id, , url]) => [url + "/", id]),
+    ["https://generativelanguage.googleapis.com/v1/openai", "gemini"],
+    ["https://generativelanguage.googleapis.com.relay.example/v1beta/openai", "custom"],
+    ["https://api.anthropic.com:8443/v1", "custom"],
+    ["http://api.anthropic.com/v1", "custom"],
+    ["https://open.bigmodel.cn/api/coding/paas/v4", "custom"],
+    ["https://api.openai.com/v1", "openai"],
+    ["https://dashscope.aliyuncs.com/compatible-mode/v1", "bailian-chat"],
+    ["http://localhost:8000/v1", "local"],
+  ];
+  for (const [url, id] of cases) {
+    const config = fixture();
+    config.providers[1].base_url = url;
+    const app = appFor(config, "chat");
+    app.state.modelSelection = "shared-chat";
+    const { draft, form } = formHarness(app);
+    assert.equal(draft.template, id, url);
+    assert.equal(draft.base_url, url);
+    assert.equal(draft.has_key, true);
+    assert.equal(draft.api_key, "");
+    if (id === "claude") {
+      const html = renderModels(app);
+      assert.match(html, /检查缓存效果/);
+      assert.doesNotMatch(html, /可能省下|运行付费对照测试/);
+    }
+    let saved: any;
+    app.saveConfig = async (next: any) => { saved = next; };
+    form.values.set("name", "新显示名称");
+    await withFormData(() => form.onsubmit({ preventDefault() {} }));
+    assert.deepEqual(saved.providers[1], { ...config.providers[1], api_key: "", clear_key: false });
+    assert.deepEqual(saved.models[2], config.models[2]);
+    app.state.modelFilter = "embedding";
+    app.state.modelSelection = "shared-embedding";
+    renderModels(app);
+    if (chatPresets.some(([name]) => name === id)) assert.equal(app.state.modelDraft.template, "custom");
+  }
+});
+
+test("switching chat presets clears draft credentials and keeps user labels, with manual entry after discovery fails", async t => {
+  const { app, select, dialog } = openChatChooser(t);
+  const { form, node, draft } = select("gemini");
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "未提供列表" }, { status: 404 }));
+  await withFormData(async () => {
+    form.values.set("providerName", "我的连接");
+    form.values.set("api_key", "synthetic-gemini-key");
+    form.values.set("template", "claude");
+    form.elements.template.value = "claude";
+    form.oninput({ target: { name: "template" } });
+    node("[name=template]").onchange();
+    assert.equal(draft.api_key, "");
+    assert.equal(draft.providerName, "我的连接");
+    assert.equal(draft.name, "Anthropic Claude 对话");
+    assert.equal(draft.base_url, "https://api.anthropic.com/v1");
+    const switched = formHarness(app);
+    await switched.node("[data-fetch-models]").onclick();
+    assert.match(switched.node("#model-list-error").textContent, /未提供列表.*自定义模型/);
+    switched.node("[data-custom-model]").onclick();
+    assert.match(dialog().body, /placeholder="claude-sonnet-4-6"/);
+    assert.doesNotMatch(dialog().body, /synthetic-gemini-key/);
+    let saved: any;
+    app.saveConfig = async (next: any) => { saved = next; };
+    await dialog().save(new Map([["model", "claude-manual"]]));
+    assert.equal(saved.providers.at(-1).api_key, "");
+    assert.deepEqual(saved.models.slice(app.state.config.models.length).map((m: any) => m.model), ["claude-manual"]);
+  });
 });
 
 test("model lists separate capabilities even when the same provider serves both", () => {

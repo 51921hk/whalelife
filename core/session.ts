@@ -7,6 +7,7 @@ import { conversationRows } from "./channel-history.ts";
 import { channelFailureReason } from "./channel-errors.ts";
 import { storageFailureDetails } from "./storage-errors.ts";
 import { thinkingToolHistory } from "./llm.ts";
+import { glmToolProvider } from "./glm-compat.ts";
 import { reasoningLanguageMessages } from "./reasoning-language.ts";
 import { EmptyModelResponseError } from "./model-response-error.ts";
 import { requestsProtocolExample, ToolProtocolStream } from "./tool-protocol-stream.ts";
@@ -185,13 +186,16 @@ export class Sessions {
       revision: policy.history_scope === "persona" ? p.revision : undefined,
       budget: Math.min(state?.settings.recall_tokens ?? 800, Math.floor(policy.budget_tokens / 3)) }) : { items: [] };
     const overview = legacy && policy.history_enabled ? (engine ? await engine.readSummary(id, summaryKey) : await this.services.memory.readSummary(summaryKey)) : "";
+    const previewAt = new Date().toISOString();
     const materials = { persona: p, facts, origin: source, zone, engine: !!engine, local: local.text,
+      chatReceivedAt: policy.memory_mode === "full" && policy.history_enabled && selected.every((row: any) => row.type === "message")
+        ? previewAt : undefined,
       snippets: recalledMaterial(recalled.items, zone), overview, overviewSource: legacy && engine ? await engine.summaryState(id, summaryKey) : {},
       short: legacy && policy.include_summary ? short.text : "", shortSource: short.checkpoint,
       diaries: diaryApplied ? diary.entries : [] };
     const previewRows = legacy ? historyTail(selected.map(historyEntry), policy.budget_tokens, estimateTokens, 0, zone, reference).rows : selected.map(historyEntry);
     const preview = contextFrame(materials, previewRows, reference,
-      timeContext(zone, new Date().toISOString(), policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false));
+      timeContext(zone, previewAt, policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false));
     const estimatedInput = estimatedRequestTokens(preview.messages, toolList, p.provider.reasoning_language);
     const reservedOutput = this.outputReserve(p.provider, legacy);
     const memoryRevision = engine
@@ -576,7 +580,10 @@ export class Sessions {
         budget: Math.min((await engine.state(id)).settings.recall_tokens, Math.floor(budget / 3)),
       }) : { items: [] };
       const snippets = recalledMaterial(recalled.items, zone);
+      const plainChat = !transient && !isolated && !task && policy.memory_mode === "full" &&
+        policy.history_enabled && shortRows.every((row: any) => row.type === "message");
       const materials = (compressed = shortSummary) => ({ persona: p, facts, origin: source.origin,
+        chatReceivedAt: plainChat ? receivedAt : undefined,
         zone, engine: !!engine && !isolated, local: local.text, snippets, overview: summary, overviewSource: summaryOrigin,
         short: compressed, shortSource: short.checkpoint, diaries: diaryApplied ? diary.entries : [] });
       const timing = () => timeContext(zone, receivedAt, policy.history_enabled ? history : []);
@@ -758,7 +765,7 @@ export class Sessions {
         let reply;
         try {
           reply = await llm.chat({
-            provider: p.provider, messages, tools: activeTools,
+            provider: activeTools.length ? glmToolProvider(p.provider) : p.provider, messages, tools: activeTools,
             onChunk: channelPictures.length ? undefined : stream?.push ?? onChunk, signal: requestSignal,
             ...(showReasoning && route?.onReasoning && {
               onReasoning: (text: string, replace?: boolean) => route.onReasoning!(text, round + 1, replace),
@@ -766,6 +773,7 @@ export class Sessions {
             ...(channelPictures.length && { privateChannelImages: true }),
             ...(task && { privateTaskData: true }),
           }, this.services.toolOrder);
+          frame.markSent(requestTime);
         } catch (error) {
           requestSignal.throwIfAborted();
           // Retry only this rejected model request. Earlier tool calls and their results stay in the frame.
