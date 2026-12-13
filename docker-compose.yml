@@ -3,7 +3,7 @@
 # Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
 services:
   whalelife:
-    image: ghcr.io/ylovexln/whalelife:latest
+    image: ghcr.io/iinukami/whalelife:latest
     # build: .
     restart: unless-stopped
     ports:
