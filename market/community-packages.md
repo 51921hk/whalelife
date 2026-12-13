@@ -6,6 +6,18 @@
 
 用户手动点「检查插件更新」时，只会看到适合本机的已审核新版。旧版控制台可能根据作者的最新 Release 显示「有更新」。可在商店查看一键安装版本，也可核对[公开目录](catalog.json)中对应插件的 `verifiedReleases` 记录。
 
+## Linux 安装说明
+
+商店按运行 WhaleLife 的系统和架构选择安装包。使用 Docker 时以容器内的 Node.js 平台为准。支持一键安装的版本见[目录](catalog.json)的 `verifiedReleases`。同一份附件通过不同平台的验证后，可分别登记 `linux/x64` 和 `linux/arm64`，并为各平台填写最低实测宿主。
+
+下列插件在 Linux 上使用部分功能时需要额外准备。
+
+- 思维空间可使用技能库。画布的启停按钮依赖 Windows，Linux 上需按作者说明手动管理画布进程。
+- 语音模块可连接兼容的语音服务。随说明提供的 Breeze 本地引擎部署包面向 Windows。
+- 画室的后端需单独配置。部分图片处理功能还需要 Python、Pillow 和中文字体。
+- 抖音登录需要图形环境及可用的浏览器，Linux 上请手动指定浏览器路径。文字卡片依赖 Windows 组件。
+- Discord 文字聊天的语音通话另有原生依赖。发行包中的 Linux 通话组件适用于 x64 glibc，未覆盖 ARM64 或基于 musl 的 Alpine 镜像。
+
 ## 已收录插件发布新版
 
 在原插件仓库发布与 `plugin.yaml` 版本对应的正式 Release，附上 `.wlpkg.gz`，再由作者在 WhaleLife 主仓为该版本开新的复审 Issue。维护者从开放的审核帖接单。[填写新版复审表单](https://github.com/iinukami/whalelife/issues/new?template=review-plugin-update.yml)

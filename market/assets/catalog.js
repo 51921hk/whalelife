@@ -164,6 +164,34 @@ window.WHALELIFE_CATALOG = {
           ]
         },
         {
+          "version": "0.8.5",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {},
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-schedule/releases/download/v0.8.5/schedule-0.8.5.wlpkg.gz",
+          "sizeBytes": 1996401,
+          "sha256": "b8afe140f8a6e6b5590da175587c61c0e16b1d0538e892059c7ad7d8628055ed",
+          "bundledPluginIds": [
+            "schedule/weather",
+            "schedule/wardrobe"
+          ]
+        },
+        {
+          "version": "0.8.5",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "dependencies": {},
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-schedule/releases/download/v0.8.5/schedule-0.8.5.wlpkg.gz",
+          "sizeBytes": 1996401,
+          "sha256": "b8afe140f8a6e6b5590da175587c61c0e16b1d0538e892059c7ad7d8628055ed",
+          "bundledPluginIds": [
+            "schedule/weather",
+            "schedule/wardrobe"
+          ]
+        },
+        {
           "version": "0.8.2",
           "hostRange": "0.1.1",
           "platform": "win32",
@@ -233,6 +261,34 @@ window.WHALELIFE_CATALOG = {
           ]
         },
         {
+          "version": "0.15.0",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-voice/releases/download/v0.15.0/voice-0.15.0-win32-x64.wlpkg.gz",
+          "sizeBytes": 78040,
+          "sha256": "de7e4a4942fb9f0ae3538a88d7dd4b26ca1082fc1dec3a85eefcf16bdecf554c",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "voice/speak",
+            "voice/sing"
+          ]
+        },
+        {
+          "version": "0.15.0",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-voice/releases/download/v0.15.0/voice-0.15.0-win32-x64.wlpkg.gz",
+          "sizeBytes": 78040,
+          "sha256": "de7e4a4942fb9f0ae3538a88d7dd4b26ca1082fc1dec3a85eefcf16bdecf554c",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "voice/speak",
+            "voice/sing"
+          ]
+        },
+        {
           "version": "0.13.1",
           "hostRange": "0.1.1",
           "platform": "win32",
@@ -280,6 +336,40 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.1",
           "platform": "win32",
           "arch": "x64",
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-studio/releases/download/v0.2.27/studio-0.2.27-win32-x64.wlpkg.gz",
+          "sizeBytes": 286913,
+          "sha256": "1cde57124c7ee2c702d98c478e02fdedad7bbdb6ec6c4136c75c3eb75587ae09",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "studio/image",
+            "studio/meme",
+            "studio/pose",
+            "studio/promptkit",
+            "studio/video"
+          ]
+        },
+        {
+          "version": "0.2.27",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-studio/releases/download/v0.2.27/studio-0.2.27-win32-x64.wlpkg.gz",
+          "sizeBytes": 286913,
+          "sha256": "1cde57124c7ee2c702d98c478e02fdedad7bbdb6ec6c4136c75c3eb75587ae09",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "studio/image",
+            "studio/meme",
+            "studio/pose",
+            "studio/promptkit",
+            "studio/video"
+          ]
+        },
+        {
+          "version": "0.2.27",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
           "assetUrl": "https://github.com/FelixTaXk/whalelife-community-studio/releases/download/v0.2.27/studio-0.2.27-win32-x64.wlpkg.gz",
           "sizeBytes": 286913,
           "sha256": "1cde57124c7ee2c702d98c478e02fdedad7bbdb6ec6c4136c75c3eb75587ae09",
@@ -385,6 +475,36 @@ window.WHALELIFE_CATALOG = {
           ]
         },
         {
+          "version": "0.6.9",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/WhaleLife-thinking-space/releases/download/v0.6.9/thinking-space-0.6.9.wlpkg.gz",
+          "sizeBytes": 304409,
+          "sha256": "4f4b2b2274bd65253f23ba2ea14c9f99d340327528b21fa85f9e11062ce77229",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "thinking-space/canvas",
+            "thinking-space/comfy-bridge",
+            "thinking-space/shells"
+          ]
+        },
+        {
+          "version": "0.6.9",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/WhaleLife-thinking-space/releases/download/v0.6.9/thinking-space-0.6.9.wlpkg.gz",
+          "sizeBytes": 304409,
+          "sha256": "4f4b2b2274bd65253f23ba2ea14c9f99d340327528b21fa85f9e11062ce77229",
+          "dependencies": {},
+          "bundledPluginIds": [
+            "thinking-space/canvas",
+            "thinking-space/comfy-bridge",
+            "thinking-space/shells"
+          ]
+        },
+        {
           "version": "0.5.5",
           "hostRange": "0.1.3",
           "platform": "win32",
@@ -441,6 +561,30 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.1",
           "platform": "win32",
           "arch": "x64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-douyin/releases/download/v0.4.10/douyin-0.4.10-win32-x64.wlpkg.gz",
+          "sha256": "d18d322e3fec1831c4ff6c8bd103bfb6d61dc19d6a0c95104ce8b7a2de56aad7",
+          "sizeBytes": 99596
+        },
+        {
+          "version": "0.4.10",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "assetUrl": "https://github.com/FelixTaXk/whalelife-community-douyin/releases/download/v0.4.10/douyin-0.4.10-win32-x64.wlpkg.gz",
+          "sha256": "d18d322e3fec1831c4ff6c8bd103bfb6d61dc19d6a0c95104ce8b7a2de56aad7",
+          "sizeBytes": 99596
+        },
+        {
+          "version": "0.4.10",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
           "dependencies": {
             "surf": "0.1.1"
           },
@@ -522,6 +666,26 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.1",
           "platform": "win32",
           "arch": "x64",
+          "dependencies": {},
+          "assetUrl": "https://github.com/Tawake1/whalelife-plugin-discord/releases/download/v0.7.3/discord-0.7.3.wlpkg.gz",
+          "sizeBytes": 5849352,
+          "sha256": "2e799da2b952cb832bd615e40655baac9233ec4a82c3e3c055317984ac9912bd"
+        },
+        {
+          "version": "0.7.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {},
+          "assetUrl": "https://github.com/Tawake1/whalelife-plugin-discord/releases/download/v0.7.3/discord-0.7.3.wlpkg.gz",
+          "sizeBytes": 5849352,
+          "sha256": "2e799da2b952cb832bd615e40655baac9233ec4a82c3e3c055317984ac9912bd"
+        },
+        {
+          "version": "0.7.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
           "dependencies": {},
           "assetUrl": "https://github.com/Tawake1/whalelife-plugin-discord/releases/download/v0.7.3/discord-0.7.3.wlpkg.gz",
           "sizeBytes": 5849352,
@@ -616,6 +780,26 @@ window.WHALELIFE_CATALOG = {
           "sizeBytes": 28520,
           "sha256": "ca905968215de6056d22d7a807d9ec560889ef04a244b562fcd2a72cb7885647",
           "dependencies": {}
+        },
+        {
+          "version": "0.2.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ledger/releases/download/v0.2.3/ledger-0.2.3.wlpkg.gz",
+          "sizeBytes": 28520,
+          "sha256": "ca905968215de6056d22d7a807d9ec560889ef04a244b562fcd2a72cb7885647",
+          "dependencies": {}
+        },
+        {
+          "version": "0.2.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ledger/releases/download/v0.2.3/ledger-0.2.3.wlpkg.gz",
+          "sizeBytes": 28520,
+          "sha256": "ca905968215de6056d22d7a807d9ec560889ef04a244b562fcd2a72cb7885647",
+          "dependencies": {}
         }
       ]
     },
@@ -662,6 +846,26 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.6",
           "platform": "win32",
           "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-search-engine/releases/download/v0.4.3/search-engine-0.4.3.wlpkg.gz",
+          "sizeBytes": 1695575,
+          "sha256": "5ee6b5e2f70b603330fd400391ebe0f1428f2ebe333cd35a0e2a3cb0ae471412",
+          "dependencies": {}
+        },
+        {
+          "version": "0.4.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-search-engine/releases/download/v0.4.3/search-engine-0.4.3.wlpkg.gz",
+          "sizeBytes": 1695575,
+          "sha256": "5ee6b5e2f70b603330fd400391ebe0f1428f2ebe333cd35a0e2a3cb0ae471412",
+          "dependencies": {}
+        },
+        {
+          "version": "0.4.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
           "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-search-engine/releases/download/v0.4.3/search-engine-0.4.3.wlpkg.gz",
           "sizeBytes": 1695575,
           "sha256": "5ee6b5e2f70b603330fd400391ebe0f1428f2ebe333cd35a0e2a3cb0ae471412",
@@ -739,6 +943,30 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.13",
           "platform": "win32",
           "arch": "x64",
+          "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
+          "sizeBytes": 82689,
+          "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
+          "dependencies": {
+            "games": "0.1.14"
+          }
+        },
+        {
+          "version": "0.12.10",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
+          "sizeBytes": 82689,
+          "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
+          "dependencies": {
+            "games": "0.1.14"
+          }
+        },
+        {
+          "version": "0.12.10",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
           "sizeBytes": 82689,
           "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
