@@ -763,16 +763,46 @@ window.WHALELIFE_CATALOG = {
     {
       "id": "qqbot",
       "name": "QQ 官方机器人",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "author": "YlovexLN",
       "description": "通过 QQ 开放平台 Bot API v2 接入单聊与群聊，在控制台配置凭证、分段发送和白名单。",
       "repository": "https://github.com/YlovexLN/whalelife-plugin-qqbot",
-      "installation": "https://github.com/YlovexLN/whalelife-plugin-qqbot/blob/ab0e1ca30a132c9110adfac04de6c40a044743c5/README.md",
+      "installation": "https://github.com/YlovexLN/whalelife-plugin-qqbot/blob/1df7467ebb1baead45f2e3e8e969ae80cd93e01e/README.md",
       "feedback": "https://github.com/YlovexLN/whalelife-plugin-qqbot/issues",
       "dependencies": [],
       "collected": "2026-12-11",
       "stars": 1,
       "verifiedReleases": [
+        {
+          "version": "0.0.7",
+          "hostRange": "0.1.15",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-qqbot/releases/download/v0.0.7/qqbot-0.0.7.wlpkg.gz",
+          "sizeBytes": 77736,
+          "sha256": "8238a497343b597d36202439232aa63c077cf0f98736e73343ec397765e23df3",
+          "dependencies": {}
+        },
+        {
+          "version": "0.0.7",
+          "hostRange": "0.1.15",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-qqbot/releases/download/v0.0.7/qqbot-0.0.7.wlpkg.gz",
+          "sizeBytes": 77736,
+          "sha256": "8238a497343b597d36202439232aa63c077cf0f98736e73343ec397765e23df3",
+          "dependencies": {}
+        },
+        {
+          "version": "0.0.7",
+          "hostRange": "0.1.15",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-qqbot/releases/download/v0.0.7/qqbot-0.0.7.wlpkg.gz",
+          "sizeBytes": 77736,
+          "sha256": "8238a497343b597d36202439232aa63c077cf0f98736e73343ec397765e23df3",
+          "dependencies": {}
+        },
         {
           "version": "0.0.6",
           "hostRange": "0.1.15",
@@ -856,6 +886,51 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/M0yuii/heybox-agent-kit/releases/download/v1.0.5/heybox-1.0.5.wlpkg.gz",
           "sizeBytes": 52280,
           "sha256": "35015f04ac41f3ac6475943bf225703d06d23600e5621f7b41ba9d9ebd42e35c",
+          "dependencies": {}
+        }
+      ]
+    },
+    {
+      "id": "bili-collection",
+      "name": "B站合集",
+      "version": "0.1.0",
+      "author": "ain-ily",
+      "description": "输入 B 站视频链接、BV 号或 av 号，查询所属合集的分节、剧集顺序和时长。",
+      "repository": "https://github.com/ain-ily/whalelife-plugin-bili-collection",
+      "installation": "https://github.com/ain-ily/whalelife-plugin-bili-collection/blob/ab7822d17ecfad76e70a99a3be6da0a3842308b7/README.md",
+      "feedback": "https://github.com/ain-ily/whalelife-plugin-bili-collection/issues",
+      "dependencies": [],
+      "collected": "2026-12-13",
+      "stars": 0,
+      "verifiedReleases": [
+        {
+          "version": "0.1.0",
+          "hostRange": "0.1.1",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/ain-ily/whalelife-plugin-bili-collection/releases/download/v0.1.0/bili-collection-0.1.0.wlpkg.gz",
+          "sizeBytes": 5161,
+          "sha256": "3d7359b45f92ef44a9e67e9ff737aa846d34a926466d75993442398d9a262ddd",
+          "dependencies": {}
+        },
+        {
+          "version": "0.1.0",
+          "hostRange": "0.1.1",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/ain-ily/whalelife-plugin-bili-collection/releases/download/v0.1.0/bili-collection-0.1.0.wlpkg.gz",
+          "sizeBytes": 5161,
+          "sha256": "3d7359b45f92ef44a9e67e9ff737aa846d34a926466d75993442398d9a262ddd",
+          "dependencies": {}
+        },
+        {
+          "version": "0.1.0",
+          "hostRange": "0.1.1",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/ain-ily/whalelife-plugin-bili-collection/releases/download/v0.1.0/bili-collection-0.1.0.wlpkg.gz",
+          "sizeBytes": 5161,
+          "sha256": "3d7359b45f92ef44a9e67e9ff737aa846d34a926466d75993442398d9a262ddd",
           "dependencies": {}
         }
       ]
