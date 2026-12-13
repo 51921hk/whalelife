@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { reviewedCommunityEntries } from "../../core/community-reviews.ts";
-import { parseHostRange } from "../../core/package-host-range.ts";
+import { compareVersions, parseHostRange } from "../../core/package-host-range.ts";
 import { officialUpdateEntries } from "../../core/official-update-registry.ts";
 import { inspectCommunityIcon } from "./review-community-icon.mjs";
 
@@ -47,7 +47,7 @@ const ids = Array.from(official, plugin => plugin.id);
 assert.equal(new Set(ids).size, ids.length, "Duplicate official plugin id");
 assert.deepEqual(manifest.plugins.map(plugin => plugin.id), ids, "Catalog and manifest order differ");
 
-function checkInventory(digest, preserved = []) {
+function checkInventory(digest, preserved = [], shared = false) {
   assert.match(digest, /^[a-f0-9]{64}$/);
   const raw = readFileSync(new URL("../inventories/" + digest + ".json", import.meta.url));
   assert.equal(createHash("sha256").update(raw).digest("hex"), digest);
@@ -59,6 +59,8 @@ function checkInventory(digest, preserved = []) {
     assert.ok(typeof path === "string" && path.length <= 4096 && path.normalize("NFC") === path &&
       !/[\\<>:"|?*\x00-\x1f]/u.test(path) && path.split("/").every(part => part && !/[. ]$/.test(part) &&
         !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part) && !/~\d+(?:\.|$)/.test(part)));
+    if (shared) assert.ok(!/\.(?:node|dll|exe|dylib|so(?:\.\d+)*)$/i.test(path),
+      "Shared official asset contains a native file: " + path);
     const lower = path.toLowerCase();
     assert.ok(!paths.has(lower), "Duplicate inventory path");
     assert.ok(!/^(?:sub\/[^/]+\/)*(?:data|config|config\.(?:json|ya?ml)|settings\.json|\.env(?:\.[^/]*)?)(?:\/|$)/.test(lower) &&
@@ -71,8 +73,36 @@ function checkInventory(digest, preserved = []) {
   return { sizeBytes: raw.length, fileCount: inventory.files.length };
 }
 
-for (const [index, plugin] of manifest.plugins.entries()) {
-  const card = official[index];
+// An exception to digest uniqueness requires a separately reviewed, explicit
+// target for the identical direct asset. The original URL is checked for every row.
+function sharedAsset(plugin, group) {
+  assert.ok(group.every(r => r.delivery === "github-release" && !r.recognitionOnly && !r.composition),
+    plugin.id + ": duplicate official asset");
+  const source = group.find(r => r.assetUrl === plugin.repository + "/releases/download/v" + r.version + "/" +
+    [plugin.id, r.version, r.platform, r.arch].join("-") + ".wlpkg.gz");
+  assert.ok(source, plugin.id + ": no original review for shared asset");
+  const targets = new Set();
+  const original = parseHostRange(source.hostRange);
+  for (const release of group) {
+    const { platform, arch, verification, hostRange } = release;
+    const target = platform + "/" + arch;
+    assert.ok(platform !== "any" && arch !== "any" && !targets.has(target),
+      plugin.id + ": expected distinct, explicit platforms for a shared asset");
+    targets.add(target);
+    assert.deepEqual(release, { ...source, platform, arch, verification, hostRange },
+      plugin.id + ": inconsistent metadata for the same official asset");
+    const range = parseHostRange(hostRange);
+    assert.ok(original && range && compareVersions(range.minimum, original.minimum) >= 0 &&
+      (!original.maximum || (range.maximum && (compareVersions(range.maximum, original.maximum) < 0 ||
+        (range.maximum === original.maximum && (!range.inclusive || original.inclusive))))),
+      plugin.id + ": shared asset exceeds its original host range");
+  }
+  return source;
+}
+
+for (const [index, plugin] of manifest.plugins.entries()) checkOfficialPlugin(plugin, official[index]);
+
+export function checkOfficialPlugin(plugin, card) {
   assert.ok(!Object.hasOwn(plugin, "parentCompatibility") && !Object.hasOwn(card, "parentCompatibility"),
     plugin.id + ": parentCompatibility 须登记在社区子插件的发行记录中");
   assert.equal(plugin.name, card.name);
@@ -90,6 +120,10 @@ for (const [index, plugin] of manifest.plugins.entries()) {
   assert.ok(Array.isArray(plugin.verifiedReleases));
   checkDisplayVersion(card, plugin.verifiedReleases);
   const hashes = new Set();
+  const shared = new Map();
+  for (const [hash, group] of Map.groupBy(plugin.verifiedReleases, r => r.sha256)) {
+    if (group.length > 1) shared.set(hash, sharedAsset(plugin, group));
+  }
   for (const release of plugin.verifiedReleases) {
     assert.ok(!Object.hasOwn(release, "parentCompatibility"), plugin.id + ": parentCompatibility 仅用于社区子插件的发行记录");
     for (const key of ["version", "hostRange", "platform", "arch", "verification"]) {
@@ -98,7 +132,8 @@ for (const [index, plugin] of manifest.plugins.entries()) {
     assert.match(release.sourceCommit, /^[a-f0-9]{40}$/);
     assert.ok(parseHostRange(release.hostRange), plugin.id + ": invalid hostRange");
     assert.match(release.sha256, /^[a-f0-9]{64}$/);
-    assert.ok(!hashes.has(release.sha256), "Duplicate official asset");
+    const sharedSource = shared.get(release.sha256);
+    assert.ok(!hashes.has(release.sha256) || sharedSource, "Duplicate official asset");
     hashes.add(release.sha256);
     assert.ok(Number.isSafeInteger(release.fileCount) && release.fileCount > 0);
     assert.ok(Number.isSafeInteger(release.sizeBytes) && release.sizeBytes > 0);
@@ -107,9 +142,10 @@ for (const [index, plugin] of manifest.plugins.entries()) {
       assert.equal(release.inventoryPath, "market/inventories/" + release.sha256 + ".json");
       assert.deepEqual(checkInventory(release.sha256, preserved), { sizeBytes: release.sizeBytes, fileCount: release.fileCount });
     } else if (release.delivery === "github-release") {
-      assert.equal(checkInventory(release.inventorySha256, preserved).fileCount, release.fileCount);
+      assert.equal(checkInventory(release.inventorySha256, preserved, !!sharedSource).fileCount, release.fileCount);
+      const asset = sharedSource ?? release;
       const base = repo.href + "/releases/download/v" + release.version + "/" +
-        [plugin.id, release.version, release.platform, release.arch].join("-");
+        [plugin.id, release.version, asset.platform, asset.arch].join("-");
       if (release.composition) {
         const { packagePart, zipPart, name, version } = release.composition;
         assert.ok(name?.trim() && version?.trim());
