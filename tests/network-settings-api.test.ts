@@ -96,3 +96,27 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     configureNetworkProxy(undefined, {});
   }
 });
+
+test("the settings panel renders the proxy switch, address fields and a connection test", async () => {
+  const mod: any = await import(new URL("../core/ui/network-settings.js", import.meta.url).href);
+  const loading = mod.networkSettingsContent({ networkSettings: undefined });
+  assert.match(loading, /网络代理/);
+  assert.match(loading, /读取中/);
+  const html = mod.networkSettingsContent({
+    networkSettings: {
+      data: {
+        revision: "rev-1",
+        settings: { enabled: true, url: "http://127.0.0.1:7890", no_proxy: "127.0.0.1" },
+        effective: { enabled: true, source: "settings", url: "http://127.0.0.1:7890", noProxy: ["127.0.0.1"] },
+      },
+      result: { ok: true, url: "https://github.com", status: 200, ms: 321, mode: "proxy" },
+    },
+  });
+  assert.match(html, /id="network-proxy-enabled"[^>]*checked/);
+  assert.match(html, /id="network-proxy-url"[^>]*value="http:\/\/127\.0\.0\.1:7890"/);
+  assert.match(html, /id="network-proxy-no-proxy"/);
+  assert.match(html, /data-proxy-save/);
+  assert.match(html, /data-proxy-test/);
+  assert.match(html, /界面配置：http:\/\/127\.0\.0\.1:7890/);
+  assert.match(html, /HTTP 200.*321 ms.*经代理/);
+});
