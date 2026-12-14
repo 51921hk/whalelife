@@ -1,0 +1,98 @@
+/*! Copyright (c) 2026 iinukami and contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+ */
+import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
+import { test } from "node:test";
+import { temporaryDirectory } from "./temporary-directory.ts";
+import { Logger } from "../core/logger.ts";
+import { startWeb } from "../core/web.ts";
+import { configureNetworkProxy } from "../core/network-proxy.ts";
+
+const port = 19274;
+
+function rawGet(path: string, cookie: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers: { Cookie: cookie } }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+test("the console toggles the outbound proxy, tests the connection and relays the store catalogue", async () => {
+  const logger = new Logger(await temporaryDirectory("whale-network-api-"));
+  const store = {
+    revision: "rev-1",
+    settings: { enabled: false, url: "", no_proxy: "" },
+    snapshot() { return { revision: this.revision }; },
+    networkSettings() { return { revision: this.revision, settings: { ...this.settings } }; },
+    async setNetworkSettings(revision: string, next: { enabled: boolean; url: string; no_proxy: string }) {
+      assert.equal(revision, this.revision);
+      this.revision = "rev-2";
+      this.settings = { ...next };
+      return this.networkSettings();
+    },
+  };
+  const config = {
+    web: { host: "127.0.0.1", port, password: "test-password" },
+    providers: [],
+    channels: { web: { persona: "test", permission: "off" } },
+    network: { enabled: false },
+  };
+  const app = await startWeb(config, {
+    logger,
+    memory: { status: async () => ({ files: 0 }) },
+    sessions: { chat: async () => ({}), current: async () => "s1" },
+    modelConfig: store,
+  }, { list: () => [] });
+  const base = "http://127.0.0.1:" + port;
+  try {
+    const login = await fetch(base + "/api/login", { method: "POST", body: JSON.stringify({ password: "test-password" }) });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const json = async (path: string, body?: unknown) => {
+      const response = await fetch(base + path, body === undefined
+        ? { headers: { Cookie: cookie } }
+        : { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { status: response.status, value: await response.json() as any };
+    };
+    const initial = await json("/api/network");
+    assert.equal(initial.status, 200);
+    assert.equal(initial.value.settings.enabled, false);
+    assert.equal(initial.value.effective.enabled, false);
+
+    // 开启指向关闭端口的代理：生效来源应立刻变为界面配置。
+    const saved = await json("/api/network", { revision: "rev-1", enabled: true, url: "127.0.0.1:9", no_proxy: "127.0.0.1,localhost" });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.value.effective.enabled, true);
+    assert.equal(saved.value.effective.source, "settings");
+    assert.equal(saved.value.effective.url, "http://127.0.0.1:9");
+
+    // 测试按钮：代理不可用时应返回失败而不是抛错，且标注为经代理。
+    const tested = await json("/api/network/test", {});
+    assert.equal(tested.status, 200);
+    assert.equal(tested.value.ok, false);
+    assert.equal(tested.value.mode, "proxy");
+    assert.ok(tested.value.error);
+
+    // 商店目录由服务端转发：把上游 fetch 换成固定响应，浏览器端只连本机。
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ official: [], community: [] }),
+      { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+    try {
+      const catalog = await rawGet("/api/market-catalog", cookie);
+      assert.equal(catalog.status, 200);
+      assert.deepEqual(JSON.parse(catalog.body), { official: [], community: [] });
+    } finally {
+      globalThis.fetch = original;
+    }
+  } finally {
+    await app.close();
+    configureNetworkProxy(undefined, {});
+  }
+});

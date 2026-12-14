@@ -301,7 +301,7 @@ export async function startWeb(config: any, services: any, runtime: any) {
           enabled: input?.enabled === true, url, no_proxy: noProxy,
         });
         // 保存后立即生效：重建分发器并回报实际生效的来源。
-        const effective = configureNetworkProxy(config.network, process.env);
+        const effective = configureNetworkProxy({ enabled: saved.settings.enabled, url: saved.settings.url, no_proxy: saved.settings.no_proxy }, process.env);
         return send(200, { ...saved, effective });
       }
       if (pathname === "/api/network/test" && req.method === "POST") {
