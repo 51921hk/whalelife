@@ -179,7 +179,8 @@ test("a failed public refresh keeps the verified local list and permits a later 
   const updated = { official: [first, second], community: [recent, popular, { ...popular, id: "third" }] };
   t.mock.method(globalThis, "fetch", async (target: string, init: RequestInit) => {
     if (target === "/market/catalog.json") { localReads++; return Response.json(bundled); }
-    assert.equal(target, "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json");
+    // 商店目录改由本机 /api/market-catalog 转发，浏览器不再直连 GitHub。
+    assert.equal(target, "/api/market-catalog");
     assert.equal(init.credentials, "omit");
     assert.equal(init.referrerPolicy, "no-referrer");
     assert.equal(init.redirect, "error");
