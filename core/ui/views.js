@@ -106,8 +106,8 @@ export function renderOverview(app) {
  <small class="pref-description" id="open-browser-help">启动 WhaleLife 时，在这台电脑上打开网页。</small></div>
  <div class="pref-action"><input class="pref-toggle" id="open-browser-on-start" type="checkbox" role="switch" aria-describedby="open-browser-help" ${(app.pendingOpenBrowser ?? c.openBrowserOnStart) !== false ? "checked" : ""} ${app.pendingOpenBrowser !== undefined ? "disabled" : ""}></div></div>
  <div data-console-access>${consoleAccessContent(app)}</div></fieldset></div></section>
- <section class="panel startup-preference" aria-labelledby="network-preferences-title"><div class="panel-header"><h2 id="network-preferences-title">网络代理</h2></div>
- <div class="panel-body"><fieldset><div data-network-proxy>${networkSettingsContent(app)}</div></fieldset></div></section>`;
+ <section class="panel startup-preference network-panel" aria-labelledby="network-preferences-title"><div class="panel-header" role="button" tabindex="0" aria-expanded="false" aria-controls="network-panel-body"><h2 id="network-preferences-title">网络代理</h2><span class="panel-chevron" aria-hidden="true"></span></div>
+ <div class="panel-body" id="network-panel-body" hidden><fieldset><div data-network-proxy>${networkSettingsContent(app)}</div></fieldset></div></section>`;
 }
 export function bindOverview(app) {
   bindHostUpdate(app);

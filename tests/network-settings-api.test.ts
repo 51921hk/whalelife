@@ -111,12 +111,9 @@ test("the settings panel renders the proxy switch, address fields and a connecti
     settings: { enabled: true, url: "http://127.0.0.1:7890", no_proxy: "127.0.0.1" },
     effective: { enabled: true, source: "settings", url: "http://127.0.0.1:7890", noProxy: ["127.0.0.1"] },
   };
-  // 默认折叠：只有一行摘要和展开入口，不渲染表单。
+  // 默认折叠：面板内容为空，整块只剩标题栏（由视图层渲染），不出现任何按钮行。
   const collapsed = mod.networkSettingsContent({ networkSettings: { data } });
-  assert.match(collapsed, /当前：界面配置：http:\/\/127\.0\.0\.1:7890/);
-  assert.match(collapsed, /data-proxy-toggle[^>]*aria-expanded="false"/);
-  assert.doesNotMatch(collapsed, /id="network-proxy-url"/);
-  assert.doesNotMatch(collapsed, /data-proxy-save/);
+  assert.equal(collapsed, "");
   const html = mod.networkSettingsContent({
     networkSettings: {
       expanded: true,
@@ -131,5 +128,5 @@ test("the settings panel renders the proxy switch, address fields and a connecti
   assert.match(html, /data-proxy-test/);
   assert.match(html, /界面配置：http:\/\/127\.0\.0\.1:7890/);
   assert.match(html, /HTTP 200.*321 ms.*经代理/);
-  assert.match(html, /data-proxy-toggle[^>]*aria-expanded="true"/);
+  assert.doesNotMatch(html, /data-proxy-toggle/);
 });
