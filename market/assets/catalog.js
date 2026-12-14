@@ -53,7 +53,7 @@ window.WHALELIFE_CATALOG = {
     },
     {
       "id": "surf",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "name": "网上冲浪",
       "author": "iinukami 和贡献者",
       "description": "搜索公开网页，阅读正文，沿文中的链接继续浏览，也能按需取图。",
@@ -64,7 +64,7 @@ window.WHALELIFE_CATALOG = {
     },
     {
       "id": "bilibili",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "name": "B 站",
       "author": "iinukami 和贡献者",
       "description": "搜索 B 站视频、读字幕和关注动态，按你的设置参与评论等互动。",
@@ -562,6 +562,7 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.1",
           "platform": "win32",
           "arch": "x64",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "surf": "0.1.1"
           },
@@ -574,6 +575,7 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.19",
           "platform": "linux",
           "arch": "x64",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "surf": "0.1.1"
           },
@@ -586,6 +588,7 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.19",
           "platform": "linux",
           "arch": "arm64",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "surf": "0.1.1"
           },
@@ -598,6 +601,7 @@ window.WHALELIFE_CATALOG = {
           "hostRange": "0.1.1",
           "platform": "win32",
           "arch": "x64",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "surf": "0.1.1"
           },
@@ -613,6 +617,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/FelixTaXk/whalelife-community-douyin/releases/download/v0.1.5/douyin-0.1.5-win32-x64.wlpkg.gz",
           "sizeBytes": 71636,
           "sha256": "bbb7d08f099a320573c426c975bb49a7c56faa25c63df322b794ee63668039bf",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "surf": "0.1.1"
           }

@@ -743,6 +743,66 @@
       "requiredPlugins": [],
       "verifiedReleases": [
         {
+          "version": "0.1.2",
+          "hostRange": "0.1.0",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "9ef6af466025e626a8efde44152eb0a177b9f80e",
+          "delivery": "github-release",
+          "verification": "market/official-builds.md",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-surf/releases/download/v0.1.2/surf-0.1.2-win32-x64.wlpkg.gz",
+          "sha256": "817e4a66b74b04744523f74746bad780e72123bf0f7659403f13047c60d207ae",
+          "fileCount": 1239,
+          "sizeBytes": 1628715,
+          "inventorySha256": "b5630356a7af99fe9b887ef86b886ae9f1d07c15abaf46885e50028f519836b5"
+        },
+        {
+          "version": "0.1.2",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "9ef6af466025e626a8efde44152eb0a177b9f80e",
+          "delivery": "github-release",
+          "verification": "Linux x64 / Node.js 24 / WhaleLife 0.1.19、0.1.22，隔离实例商店安装、加载、设置页和重启识别，与 Windows 使用相同 SHA-256 的纯 JS 包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-surf/releases/download/v0.1.2/surf-0.1.2-win32-x64.wlpkg.gz",
+          "sha256": "817e4a66b74b04744523f74746bad780e72123bf0f7659403f13047c60d207ae",
+          "fileCount": 1239,
+          "sizeBytes": 1628715,
+          "inventorySha256": "b5630356a7af99fe9b887ef86b886ae9f1d07c15abaf46885e50028f519836b5"
+        },
+        {
+          "version": "0.1.2",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "dependencies": {},
+          "sourceCommit": "9ef6af466025e626a8efde44152eb0a177b9f80e",
+          "delivery": "github-release",
+          "verification": "Linux arm64 / Node.js 24 / WhaleLife 0.1.19、0.1.22，隔离实例商店安装、加载、设置页和重启识别，与 Windows 使用相同 SHA-256 的纯 JS 包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-surf/releases/download/v0.1.2/surf-0.1.2-win32-x64.wlpkg.gz",
+          "sha256": "817e4a66b74b04744523f74746bad780e72123bf0f7659403f13047c60d207ae",
+          "fileCount": 1239,
+          "sizeBytes": 1628715,
+          "inventorySha256": "b5630356a7af99fe9b887ef86b886ae9f1d07c15abaf46885e50028f519836b5"
+        },
+        {
+          "version": "0.1.2",
+          "hostRange": "0.1.0",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "9ef6af466025e626a8efde44152eb0a177b9f80e",
+          "delivery": "inventory",
+          "verification": "market/official-builds.md",
+          "sha256": "32d8f320245c2e5b0cb721ae691ed88363b542aa822669a009970205e9c81ec3",
+          "fileCount": 1239,
+          "sizeBytes": 185588,
+          "recognitionOnly": true,
+          "inventoryPath": "market/inventories/32d8f320245c2e5b0cb721ae691ed88363b542aa822669a009970205e9c81ec3.json"
+        },
+        {
           "version": "0.1.1",
           "hostRange": "0.1.0",
           "platform": "win32",
@@ -813,6 +873,74 @@
         "surf"
       ],
       "verifiedReleases": [
+        {
+          "version": "0.2.11",
+          "hostRange": "0.1.0",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "sourceCommit": "aa8b2a5a95ebb45689b1ad2d18dfef0693a60b8f",
+          "delivery": "github-release",
+          "verification": "market/official-builds.md",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-bilibili/releases/download/v0.2.11/bilibili-0.2.11-win32-x64.wlpkg.gz",
+          "sha256": "c36dbe5a0898e0a2dddd84f23a5b8c3fc3fccff2f74d2e9ece7ddfe26ad3db02",
+          "fileCount": 339,
+          "sizeBytes": 541506,
+          "inventorySha256": "47b005bb542242e822734b45f89b2951d058df3bf42ce7992a3de2ecaed403f3"
+        },
+        {
+          "version": "0.2.11",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "sourceCommit": "aa8b2a5a95ebb45689b1ad2d18dfef0693a60b8f",
+          "delivery": "github-release",
+          "verification": "Linux x64 / Node.js 24 / WhaleLife 0.1.19、0.1.22，隔离实例商店安装、加载、设置页和重启识别，与 Windows 使用相同 SHA-256 的纯 JS 包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-bilibili/releases/download/v0.2.11/bilibili-0.2.11-win32-x64.wlpkg.gz",
+          "sha256": "c36dbe5a0898e0a2dddd84f23a5b8c3fc3fccff2f74d2e9ece7ddfe26ad3db02",
+          "fileCount": 339,
+          "sizeBytes": 541506,
+          "inventorySha256": "47b005bb542242e822734b45f89b2951d058df3bf42ce7992a3de2ecaed403f3"
+        },
+        {
+          "version": "0.2.11",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "sourceCommit": "aa8b2a5a95ebb45689b1ad2d18dfef0693a60b8f",
+          "delivery": "github-release",
+          "verification": "Linux arm64 / Node.js 24 / WhaleLife 0.1.19、0.1.22，隔离实例商店安装、加载、设置页和重启识别，与 Windows 使用相同 SHA-256 的纯 JS 包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-bilibili/releases/download/v0.2.11/bilibili-0.2.11-win32-x64.wlpkg.gz",
+          "sha256": "c36dbe5a0898e0a2dddd84f23a5b8c3fc3fccff2f74d2e9ece7ddfe26ad3db02",
+          "fileCount": 339,
+          "sizeBytes": 541506,
+          "inventorySha256": "47b005bb542242e822734b45f89b2951d058df3bf42ce7992a3de2ecaed403f3"
+        },
+        {
+          "version": "0.2.11",
+          "hostRange": "0.1.0",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {
+            "surf": "0.1.1"
+          },
+          "sourceCommit": "aa8b2a5a95ebb45689b1ad2d18dfef0693a60b8f",
+          "delivery": "inventory",
+          "verification": "market/official-builds.md",
+          "sha256": "960b1d4aab0a49ae743ed91ce57d6914924fce21b9f39a8e5a12f217a668f443",
+          "fileCount": 339,
+          "sizeBytes": 46189,
+          "recognitionOnly": true,
+          "inventoryPath": "market/inventories/960b1d4aab0a49ae743ed91ce57d6914924fce21b9f39a8e5a12f217a668f443.json"
+        },
         {
           "version": "0.2.10",
           "hostRange": "0.1.0",
