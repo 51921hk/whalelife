@@ -7,6 +7,7 @@ import { lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import { networkFetch, type NetworkFetch } from "./network-proxy.ts";
 
 const repository = "https://github.com/iinukami/whalelife";
 export const hostManifestName = "whalelife-update.json";
@@ -76,7 +77,7 @@ async function githubAccessMessage(response: Response) {
   return "GitHub 暂时限制了更新查询。" + (time ? `请在北京时间 ${time} 后再试，` : "请稍后再试，") + alternative;
 }
 
-function requestAsset(url: string | URL, signal: AbortSignal, request: typeof fetch) {
+function requestAsset(url: string | URL, signal: AbortSignal, request: NetworkFetch) {
   return request(url, { redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer",
     headers: { Accept: "application/octet-stream", "Accept-Encoding": "identity" }, signal });
 }
@@ -84,7 +85,7 @@ function requestAsset(url: string | URL, signal: AbortSignal, request: typeof fe
 const redirects = new Set([301, 302, 303, 307, 308]);
 
 /** Follow only redirects issued for an already pinned release asset. */
-async function fetchAsset(source: string, signal: AbortSignal, request: typeof fetch) {
+async function fetchAsset(source: string, signal: AbortSignal, request: NetworkFetch) {
   let url = new URL(source);
   for (let i = 0; i < 6; i++) {
     const response = await requestAsset(url, signal, request);
@@ -107,7 +108,7 @@ async function manifestFailure(response: Response): Promise<never> {
   throw new GitHubReleaseQueryError(`GitHub 发行服务返回 HTTP ${response.status}，请稍后再试。`);
 }
 
-export async function latestHostRelease(current: string, request: typeof fetch = fetch): Promise<HostRelease | null> {
+export async function latestHostRelease(current: string, request: NetworkFetch = networkFetch): Promise<HostRelease | null> {
   if (!versionPattern.test(current)) throw Error("当前本体版本号无效");
   const signal = AbortSignal.timeout(10_000);
   const latest = await requestAsset(manifestURL, signal, request);
@@ -134,7 +135,7 @@ export async function latestHostRelease(current: string, request: typeof fetch =
   return difference > 0 ? release : null;
 }
 
-async function download(release: HostRelease, request: typeof fetch) {
+async function download(release: HostRelease, request: NetworkFetch) {
   const response = await fetchAsset(downloadURL(release.version), AbortSignal.timeout(180_000), request);
   if (response.status !== 200) {
     await response.body?.cancel();
@@ -207,7 +208,7 @@ export function decodeHostArchive(raw: Buffer, version: string) {
 }
 
 /** The supervisor exclusively owns the fresh staging directory and discards it on any failure. */
-export async function stageHostRelease(release: HostRelease, destination: string, request: typeof fetch = fetch): Promise<void> {
+export async function stageHostRelease(release: HostRelease, destination: string, request: NetworkFetch = networkFetch): Promise<void> {
   validateRelease(release);
   const root = resolve(destination);
   if (resolve(await realpath(root)) !== root || !(await lstat(root)).isDirectory() || (await readdir(root)).length)

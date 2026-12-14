@@ -12,6 +12,7 @@ import { join, resolve, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Logger } from "./logger.ts";
 import { proxyURL, timeoutSeconds, withModelResponse } from "./model-http.ts";
+import { normalizeProxyURL } from "./network-proxy.ts";
 import type { ModelConnection } from "./model-connection.ts";
 import { modelContextMetadata } from "./model-context.ts";
 import { reasoningLanguageMessages } from "./reasoning-language.ts";
@@ -657,6 +658,39 @@ export class ModelConfig {
       else disk.web.lan_address = lan_address;
       // The listener owns the active binding and credentials until the switch completes.
       return this.persist(disk, revision, "控制台访问设置已保存");
+    });
+    this.queue = task.catch(() => {});
+    return task;
+  }
+  /** 网络代理设置：界面配置优先，未开启时由 network-proxy 回落到环境变量。 */
+  networkSettings() {
+    const raw = readFileSync(this.file, "utf8");
+    const disk = parseConfig(raw);
+    const network = disk.network ?? {};
+    return {
+      revision: hash(raw),
+      settings: {
+        enabled: network.enabled === true,
+        url: typeof network.url === "string" ? network.url : "",
+        no_proxy: typeof network.no_proxy === "string" ? network.no_proxy : "",
+      },
+    };
+  }
+  setNetworkSettings(revision: string, settings: { enabled: boolean; url: string; no_proxy: string }) {
+    const task = this.queue.then(async () => {
+      const raw = await readFile(this.file, "utf8");
+      if (!revision || hash(raw) !== revision)
+        throw new ModelConfigError("网络代理设置已变化，请刷新后重新编辑", 409);
+      const url = normalizeProxyURL(settings.url);
+      if (settings.enabled && !url)
+        throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
+      const disk = parseConfig(raw);
+      if (settings.enabled || url || settings.no_proxy)
+        disk.network = { enabled: settings.enabled === true, url, no_proxy: settings.no_proxy };
+      else delete disk.network;
+      await this.persist(disk, revision, "网络代理设置已保存");
+      this.config.network = disk.network;
+      return this.networkSettings();
     });
     this.queue = task.catch(() => {});
     return task;

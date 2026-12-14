@@ -24,6 +24,9 @@ import { officialUpdateEntries, readOfficialUpdateEntries } from "./official-upd
 import { HostUpdates } from "./host-updates.ts";
 import { CacheDiagnostics } from "./cache-diagnostics.ts";
 import { ConsoleAccess } from "./console-access.ts";
+import { configureNetworkProxy, networkFetch, summary as networkProxySummary, testProxyConnection } from "./network-proxy.ts";
+
+const publishedCatalogURL = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json";
 
 const marketFiles = new Map([
   ["index.html", "text/html"],
@@ -114,7 +117,7 @@ export async function startWeb(config: any, services: any, runtime: any) {
 
   const reviewedPackages = async () => {
     try {
-      lastCommunityReviews = await readPublishedCommunityReviews(lifetime.signal, fetch, undefined, true);
+      lastCommunityReviews = await readPublishedCommunityReviews(lifetime.signal, networkFetch, undefined, true);
       return lastCommunityReviews;
     }
     catch {
@@ -282,6 +285,53 @@ export async function startWeb(config: any, services: any, runtime: any) {
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
           return send(415, { error: "请使用 JSON 提交访问设置。" });
         return send(200, await access.update(await body(req), res, () => authorized(req) && access.allows(req)));
+      }
+      if (pathname === "/api/network" && req.method === "GET") {
+        const { revision, settings } = services.modelConfig.networkSettings();
+        return send(200, { revision, settings, effective: networkProxySummary() });
+      }
+      if (pathname === "/api/network" && req.method === "POST") {
+        if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
+          return send(415, { error: "请使用 JSON 提交网络代理设置。" });
+        const input = await body(req, 8192);
+        const url = typeof input?.url === "string" ? input.url : "";
+        const noProxy = typeof input?.no_proxy === "string" ? input.no_proxy : "";
+        if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
+        const saved = await services.modelConfig.setNetworkSettings(String(input?.revision ?? ""), {
+          enabled: input?.enabled === true, url, no_proxy: noProxy,
+        });
+        // 保存后立即生效：重建分发器并回报实际生效的来源。
+        const effective = configureNetworkProxy(config.network, process.env);
+        return send(200, { ...saved, effective });
+      }
+      if (pathname === "/api/network/test" && req.method === "POST") {
+        if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
+          return send(415, { error: "请使用 JSON 提交测试请求。" });
+        return send(200, await testProxyConnection());
+      }
+      if (pathname === "/api/market-catalog" && req.method === "GET") {
+        // 商店目录改由服务端读取：浏览器不再直连 GitHub，代理设置对商店列表同样生效。
+        try {
+          const response = await networkFetch(publishedCatalogURL, { cache: "no-store", redirect: "error", credentials: "omit",
+            referrerPolicy: "no-referrer", signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]) });
+          if (!response.ok || !response.body) {
+            await response.body?.cancel();
+            return send(502, { error: "暂时无法获取插件目录，请稍后重试。" });
+          }
+          const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+          let size = 0;
+          for (;;) {
+            const item = await reader.read();
+            if (item.done) break;
+            size += item.value.length;
+            if (size > 4 * 1024 * 1024) { await reader.cancel(); return send(502, { error: "插件目录过大。" }); }
+            chunks.push(item.value);
+          }
+          return send(200, JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch (error) {
+          logger.warn("插件目录读取失败", { error });
+          return send(502, { error: "暂时无法获取插件目录，请稍后重试。" });
+        }
       }
       if (pathname === "/api/community-plugins/manage" && req.method === "GET") {
         const { plugins } = await installedCommunityPackages(runtime, lastCommunityReviews);

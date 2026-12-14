@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, open, rename, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { digestFile, directoryAt } from "./official-package-files.ts";
+import { networkFetch } from "./network-proxy.ts";
 
 export interface OfficialAsset {
   repository: string;
@@ -41,7 +42,7 @@ function assetLocation(asset: OfficialAsset): URL {
 async function openAsset(source: URL, signal: AbortSignal): Promise<Response> {
   let url = source;
   for (let hops = 0; hops <= 5; hops++) {
-    const response = await fetch(url, {
+    const response = await networkFetch(url, {
       redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer",
       headers: { Accept: "application/octet-stream", "Accept-Encoding": "identity" }, signal,
     });

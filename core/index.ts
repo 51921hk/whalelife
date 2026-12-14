@@ -30,6 +30,7 @@ import type { HostUpdates } from "./host-updates.ts";
 import { migrateStockLauncher } from "./host-launcher-migration.ts";
 import { consoleBrowserUrl, openConsoleBrowser } from "./console-browser.ts";
 import { watchConsoleStartup } from "./console-startup.ts";
+import { configureNetworkProxy } from "./network-proxy.ts";
 
 // Only a gated trial can persist the launcher, after all previously running plugins pass.
 class TrialRuntime extends Runtime {
@@ -75,6 +76,11 @@ async function initialize(
   logger.info("配置加载与校验", {
     providers: config.providers.map((p: any) => p.id),
   });
+  // 出网代理默认关闭；开启后所有主干 fetch 统一走代理，关闭时保持直连。
+  const proxy = configureNetworkProxy(config.network, process.env);
+  logger.info("出网代理", proxy.enabled
+    ? { enabled: true, source: proxy.source, url: proxy.url, no_proxy: proxy.noProxy }
+    : { enabled: false });
   const diagnostics = new Diagnostics(root, { ...config.diagnostics,
     excluded_directories: [resolve(root, config.memory.root), resolve(root, "logs")],
   }, logger, () => config.providers.map((p: any) => p.api_key).filter(Boolean));

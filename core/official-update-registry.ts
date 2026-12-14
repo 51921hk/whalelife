@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { PackageEntry, PackageRelease } from "./official-plugins.ts";
 import { parseHostRange } from "./package-host-range.ts";
+import { networkFetch } from "./network-proxy.ts";
 import { validPluginId } from "./plugin-state.ts";
 
 const market = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/";
@@ -16,7 +17,7 @@ const stableVersion = (v: unknown) => typeof v === "string" && version.test(v);
 const local: { plugins: PackageEntry[] } = JSON.parse(await readFile(new URL("../market/official-releases.json", import.meta.url), "utf8"));
 
 async function published(file: string, signal: AbortSignal, limit: number) {
-  const response = await fetch(market + file, { redirect: "error", cache: "no-store", credentials: "omit",
+  const response = await networkFetch(market + file, { redirect: "error", cache: "no-store", credentials: "omit",
     referrerPolicy: "no-referrer", signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
   if (!response.ok || !response.body) {
     await response.body?.cancel();

@@ -833,6 +833,20 @@ label.pref-title { cursor: pointer; }
   gap: 10px;
 }
 .pref-detail select, .pref-detail .secret-input { width: min(100%, 26rem); }
+.pref-detail input.pref-input {
+  width: min(100%, 26rem);
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.pref-detail input.pref-input:focus-visible {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
 .pref-detail a, .pref-description a { color: var(--accent); overflow-wrap: anywhere; }
 .pref-detail.access-warning { color: #805b20; overflow-wrap: anywhere; }
 .pref-links { min-width: 0; }

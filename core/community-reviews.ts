@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { validPluginId } from "./plugin-state.ts";
 import { parseHostRange } from "./package-host-range.ts";
+import { networkFetch, type NetworkFetch } from "./network-proxy.ts";
 import type { ReviewedCommunityEntry, ReviewedCommunityRelease } from "./community-packages.ts";
 
 const publishedCatalog = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json";
@@ -147,7 +148,7 @@ export function reviewedCommunityEntries(catalog: unknown,
   });
 }
 
-export async function readPublishedCommunityReviews(shutdown: AbortSignal, request = fetch,
+export async function readPublishedCommunityReviews(shutdown: AbortSignal, request: NetworkFetch = networkFetch,
     onInvalid: (error: InvalidReview) => void = error => console.warn(error.message), includeManual = false) {
   const response = await request(publishedCatalog, { cache: "no-store", redirect: "error", credentials: "omit",
     referrerPolicy: "no-referrer", signal: AbortSignal.any([shutdown, AbortSignal.timeout(8_000)]) });

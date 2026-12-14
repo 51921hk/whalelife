@@ -10,7 +10,7 @@ import { bindPluginUpdateCheck, checkPluginsButton, checkPluginsStatus, storeUpd
 import "../../market/assets/catalog-validation.js";
 
 const bundledURL = "/market/catalog.json";
-const publishedURL = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json";
+const publishedURL = "/api/market-catalog";
 const submissionURL = "https://github.com/iinukami/whalelife/issues/new?template=submit-plugin.yml";
 const views = { all: "全部", official: "官方", community: "社区" };
 
