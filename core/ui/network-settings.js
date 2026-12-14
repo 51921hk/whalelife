@@ -3,24 +3,35 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 // 控制台「网络代理」设置：默认关闭；开启后主干所有出网请求统一走代理。
+// 面板默认折叠成一行摘要，点「展开设置」才显示表单，避免设置页过长。
 import { api, escapeHTML as e } from "./api.js";
 
 const endpoint = "/api/network";
 const testEndpoint = "/api/network/test";
 const panelSelector = "[data-network-proxy]";
 
+function summaryOf(data) {
+  const effective = data.effective ?? { enabled: false, source: null, url: "" };
+  if (!effective.enabled) return "未启用，全部直连";
+  return (effective.source === "settings" ? "界面配置" : "环境变量") + "：" + effective.url;
+}
+
+function toggleButton(label, expanded) {
+  return `<button type="button" class="btn small" data-proxy-toggle aria-expanded="${expanded}">${label}</button>`;
+}
+
 export function networkSettingsContent(app) {
   const ui = app.networkSettings;
-  if (!ui) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">网络代理</div><div class="pref-description">读取中…</div></div></div>`;
-  if (ui.error && !ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">网络代理</div>
+  if (!ui) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">出网代理</div><div class="pref-description">读取中…</div></div></div>`;
+  if (ui.error && !ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">出网代理</div>
     <div class="pref-description">${e(ui.error)} <button type="button" class="btn link small" data-proxy-retry>重试</button></div></div></div>`;
   const data = ui.data;
   const settings = data.settings ?? { enabled: false, url: "", no_proxy: "" };
-  const effective = data.effective ?? { enabled: false, source: null, url: "", noProxy: [] };
   const busy = ui.saving || ui.testing;
-  const source = effective.enabled
-    ? (effective.source === "settings" ? "界面配置" : "环境变量") + "：" + effective.url
-    : "未启用，全部直连";
+  if (!ui.expanded)
+    return `<div class="pref-row"><div class="pref-info"><div class="pref-title">出网代理</div>
+      <div class="pref-description">当前：${e(summaryOf(data))}</div></div>
+      <div class="pref-action">${toggleButton("展开设置", false)}</div></div>`;
   const result = ui.result
     ? (ui.result.ok
         ? `连接正常：${e(ui.result.url)} 返回 HTTP ${ui.result.status}，用时 ${ui.result.ms} ms（${ui.result.mode === "proxy" ? "经代理" : "直连"}）`
@@ -28,19 +39,20 @@ export function networkSettingsContent(app) {
     : "";
   return `<div class="pref-row"><div class="pref-info">
       <label class="pref-title" for="network-proxy-enabled">出网代理</label>
-      <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。当前：${e(source)}</small></div>
+      <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。当前：${e(summaryOf(data))}</small></div>
     <div class="pref-action"><input class="pref-toggle" id="network-proxy-enabled" type="checkbox" role="switch" aria-describedby="network-proxy-help"
       ${settings.enabled ? "checked" : ""} ${busy ? "disabled" : ""}></div></div>
   <div class="pref-detail pref-editor">
-    <label for="network-proxy-url">代理地址</label>
+    <label class="pref-label" for="network-proxy-url">代理地址</label>
     <input class="pref-input" id="network-proxy-url" type="text" spellcheck="false" autocomplete="off"
       placeholder="http://127.0.0.1:7890" value="${e(settings.url)}" ${busy ? "disabled" : ""}>
-    <label for="network-proxy-no-proxy">不走代理的地址</label>
+    <label class="pref-label" for="network-proxy-no-proxy">不走代理的地址</label>
     <input class="pref-input" id="network-proxy-no-proxy" type="text" spellcheck="false" autocomplete="off"
       placeholder="127.0.0.1,localhost" value="${e(settings.no_proxy)}" ${busy ? "disabled" : ""}>
     <div class="pref-inline-actions">
       <button type="button" class="btn small primary" data-proxy-save ${busy ? "disabled" : ""}>保存</button>
       <button type="button" class="btn small" data-proxy-test ${busy ? "disabled" : ""}>测试连接 github.com</button>
+      ${toggleButton("收起", true)}
     </div>
     ${result ? `<div class="pref-description" data-proxy-result>${result}</div>` : ""}
     ${ui.error && ui.data ? `<div class="pref-description" data-proxy-error>${e(ui.error)}</div>` : ""}
@@ -75,6 +87,10 @@ function bind(app) {
   if (!panel) return;
   const ui = app.networkSettings;
   panel.querySelector("[data-proxy-retry]")?.addEventListener("click", () => load(app));
+  panel.querySelectorAll("[data-proxy-toggle]").forEach(button => button.addEventListener("click", () => {
+    ui.expanded = !ui.expanded;
+    paint(app);
+  }));
   panel.querySelector("[data-proxy-save]")?.addEventListener("click", async () => {
     if (ui.saving) return;
     const enabled = panel.querySelector("#network-proxy-enabled")?.checked === true;

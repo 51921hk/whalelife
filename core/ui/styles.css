@@ -824,13 +824,20 @@ label.pref-title { cursor: pointer; }
 .pref-inline-actions { min-width: 0; max-width: 100%; }
 .pref-detail { grid-column: 1 / -1; min-width: 0; margin-top: 10px; }
 .pref-editor {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: 8px;
   background: var(--bg);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 10px;
+}
+.pref-editor .pref-label {
+  color: #636977;
+  font-size: 12px;
+}
+.pref-editor .pref-inline-actions {
+  margin-top: 2px;
 }
 .pref-detail select, .pref-detail .secret-input { width: min(100%, 26rem); }
 .pref-detail input.pref-input {
