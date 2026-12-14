@@ -534,7 +534,8 @@
           "sha256": "0c75ad7c9a1bbd8b9764b883c6441032d69c4805086807d165053b91f354bf44",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/2ba5235be49897bb0388402d7256128ae59cc85439d7d079b98440928ee825bb.png"
     },
     {
       "id": "surf/douyin",
@@ -751,7 +752,8 @@
           "sha256": "d0f49f302a2eb3f908a1eb7887b41c6dca73020c88b758c4d23c4f3546beab47",
           "sizeBytes": 217758
         }
-      ]
+      ],
+      "icon": "assets/community-icons/ce9c00a8750a790c39428fc3141d79afbb4da5796ab288d00ec1aa266b91937b.png"
     },
     {
       "id": "ledger",
@@ -796,7 +798,8 @@
           "sha256": "ca905968215de6056d22d7a807d9ec560889ef04a244b562fcd2a72cb7885647",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/ce7e687810df0c35b0ad3f56cb9a145718e5758e209feac14a8d406421ad1d01.png"
     },
     {
       "id": "peek",
@@ -821,7 +824,8 @@
           "sha256": "a4c167813e076ada5b9dcb53041a4803d5453bbca2020f38a2d49eb97ba0b494",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/fad2750603b795d191b3a5dcdfd01b42f49f129b777aee8d18e385e9fccd28ac.png"
     },
     {
       "id": "search-engine",
@@ -866,7 +870,8 @@
           "sha256": "5ee6b5e2f70b603330fd400391ebe0f1428f2ebe333cd35a0e2a3cb0ae471412",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/814c5d80fa5d690d9bc38c16c9e88d7410741cde5e7895abec3164ec7e710300.png"
     },
     {
       "id": "voice-gsv",
@@ -891,7 +896,8 @@
           "sha256": "9eda30bfaeeb3fd815aae88fc86e4dbd193bb8e5ae28b78ee03e8d1ff8207dec",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/6dc36ebfe8c54214047cf6dc4e2d7c99fee5961f78395025be57c192b55b24d2.png"
     },
     {
       "id": "ear",
@@ -916,23 +922,60 @@
           "sha256": "ff553b70f858559f7e6fbb627357f7087d7596aa5d0e59a471aa314c82de06af",
           "dependencies": {}
         }
-      ]
+      ],
+      "icon": "assets/community-icons/ebef7b0ef164a777148083ba0e9364edd8c3ad6dff3d7792d745571a6ece1a9a.png"
     },
     {
       "id": "games/three-old-cards",
       "name": "三张旧牌",
-      "version": "0.12.10",
+      "version": "0.13.3",
       "author": "handsomebigboy",
       "description": "在游戏平台与当前人格进行 48 张牌、8 座堡垒的推理对局，按人格保存战绩。",
       "repository": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards",
-      "installation": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/blob/57a8d936309aacbe097942642b4f64369b72f529/README.md",
+      "installation": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/blob/eca7192c66e0e223083221d25f7b7b9dd874b8e7/README.md",
       "feedback": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/issues",
       "dependencies": [
         "games"
       ],
       "collected": "2026-12-11",
-      "stars": 0,
+      "stars": 1,
       "verifiedReleases": [
+        {
+          "version": "0.13.3",
+          "hostRange": "0.1.13",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
+          "sizeBytes": 83181,
+          "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "dependencies": {
+            "games": "0.1.14"
+          }
+        },
+        {
+          "version": "0.13.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
+          "sizeBytes": 83181,
+          "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "dependencies": {
+            "games": "0.1.14"
+          }
+        },
+        {
+          "version": "0.13.3",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
+          "sizeBytes": 83181,
+          "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "dependencies": {
+            "games": "0.1.14"
+          }
+        },
         {
           "version": "0.12.10",
           "hostRange": "0.1.13",
@@ -1154,6 +1197,51 @@
           "assetUrl": "https://github.com/ain-ily/whalelife-plugin-bili-collection/releases/download/v0.1.0/bili-collection-0.1.0.wlpkg.gz",
           "sizeBytes": 5161,
           "sha256": "3d7359b45f92ef44a9e67e9ff737aa846d34a926466d75993442398d9a262ddd",
+          "dependencies": {}
+        }
+      ]
+    },
+    {
+      "id": "magpie",
+      "name": "Magpie 网关",
+      "version": "0.0.1",
+      "author": "YlovexLN",
+      "description": "连接 Magpie 网关，查看模型目录、诊断连接、搜索网页，并在对话中使用 MCP Hub 工具。",
+      "repository": "https://github.com/YlovexLN/whalelife-plugin-magpie",
+      "installation": "https://github.com/YlovexLN/whalelife-plugin-magpie/blob/063cd6fcfcb8a3730b355ae314b940c1f6bbedde/README.md",
+      "feedback": "https://github.com/YlovexLN/whalelife-plugin-magpie/issues",
+      "dependencies": [],
+      "collected": "2026-12-14",
+      "stars": 0,
+      "verifiedReleases": [
+        {
+          "version": "0.0.1",
+          "hostRange": "0.1.20",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-magpie/releases/download/v0.0.1/magpie-0.0.1.wlpkg.gz",
+          "sizeBytes": 52042,
+          "sha256": "03e585f41ebb8ab9ecf3613208ecdfd6b1e6de8e1bf5eccfbcc450f4e122982e",
+          "dependencies": {}
+        },
+        {
+          "version": "0.0.1",
+          "hostRange": "0.1.20",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-magpie/releases/download/v0.0.1/magpie-0.0.1.wlpkg.gz",
+          "sizeBytes": 52042,
+          "sha256": "03e585f41ebb8ab9ecf3613208ecdfd6b1e6de8e1bf5eccfbcc450f4e122982e",
+          "dependencies": {}
+        },
+        {
+          "version": "0.0.1",
+          "hostRange": "0.1.20",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/YlovexLN/whalelife-plugin-magpie/releases/download/v0.0.1/magpie-0.0.1.wlpkg.gz",
+          "sizeBytes": 52042,
+          "sha256": "03e585f41ebb8ab9ecf3613208ecdfd6b1e6de8e1bf5eccfbcc450f4e122982e",
           "dependencies": {}
         }
       ]
