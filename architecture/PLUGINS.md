@@ -212,6 +212,7 @@ QQ接入只需由QQ插件会话在**父插件**plugin.yaml加入上述声明，Q
 | `ctx.sessions.current()` | 获取主干与Web共用的当前会话ID；没有选择时按下述规则初始化 |
 | `ctx.sessions.currentPersona?()` | 可选只读入口，返回当前 Web 默认人格 ID（`Promise<string>`）；先检测方法存在，需要固定身份时将此 ID 显式传给后续会话调用 |
 | `ctx.sessions.context(id,persona)` | 当前指定人格下该会话的上下文与用量状态；兼容新增预计占比及日记状态，读取不改变当前会话 |
+| `ctx.sessions.registerContextProvider?(provide)` | [为普通对话补充当轮资料](#当轮上下文注入)，返回注销函数。不能编辑已有消息 |
 | `ctx.sessions.run({sessionId?,persona?,text,permission?,origin?,signal?,onChunk?})` | 省略sessionId使用当前会话，省略persona使用当前Web人格；走完整人格、记忆、模型、权限、工具及用量统计流程 |
 | `ctx.sessions.runTransient(input)` | 默认参数与返回类型同run；text仅作为本轮插件输入，不保存为user消息，不持久化检索query；支持下述可探测的单次隔离选项 |
 | `ctx.sessions.enqueue(input)` | 与run相同的完整会话，忙时进入主干统一会话队列；返回最终文本Promise<string> |
@@ -296,6 +297,33 @@ const reply = await ctx.sessions.runTransient({
   origin: { action: "本轮检查" }, signal,
 });
 ```
+
+### 当轮上下文注入
+
+适合回答时需要、下一轮可能已变化的资料，例如游戏进度、情绪状态或插件检索到的片段。已经发生且希望长期保留的经历用下节的 `appendContext`。只为插件自己的技术任务提供材料时用 `runTransient` 的 `task.data`。
+
+例如游戏插件已把牌桌状态保存在当前会话的插件文档 `table` 中。下面的例子只在用户问到游戏时读取，只把当前人格需要的回合数发给模型。
+
+```ts
+import type { Context } from "whalelife";
+
+export function apply(ctx: Context) {
+  if (typeof ctx.sessions.registerContextProvider !== "function") return;
+  ctx.sessions.registerContextProvider(async ({ sessionId, personaId, text, signal }) => {
+    if (!/牌局|轮到谁|第几回合/.test(text)) return null;
+    const { data } = await ctx.memory.readDocument<{ personaId: string; round: number }>(sessionId, "table");
+    if (signal.aborted || !data || data.personaId !== personaId || !Number.isSafeInteger(data.round)) return null;
+    return `当前牌局进行到第${data.round}回合。`;
+  });
+}
+```
+
+- **注册与停用**　每个插件实例可注册一个回调。需要提前关闭时调用注册返回的注销函数，可重复调用。停用和重载会自动注销并取消等待。旧宿主缺少此可选接口时，跳过该功能即可。
+- **触发范围**　Web、渠道和普通 `sessions.run` / `enqueue` 在准备首个聊天请求时调用一次。同轮补充消息、工具续轮和图片降级不重复查询。临时及隔离任务、直接调用 `llm.chat`、预览、日记整理均不触发。
+- **只读输入**　回调收到 `sessionId`、`personaId`、`channel`、首条输入的 `text` 和取消信号 `signal`，拿不到整份请求、密钥或图片。按需要过滤渠道和会话。回调应只读，不要在其中发送消息、调用模型或再次发起会话。耗时操作要响应取消，建议预先缓存资料。
+- **输出与顺序**　直接或异步返回一段纯文本，最多 1024 个 Unicode 码点。空白、`null`、`undefined` 表示跳过。所有回调并行，共用最多 500 毫秒，若插件 RPC 超时低于 1 秒则取其一半。超时、报错、格式错误或过长只跳过该来源。按插件 ID 升序合并，去掉首尾空白后完全相同的文本只取第一份。主干标注来源，插件不能指定消息角色、插入位置或改写历史。
+- **容量与缓存**　资料作为一条带标记的参考消息放在历史之后、当前输入之前。整块含标记和来源最多约 1024 个估算 token，放不下的条目会跳过。主干按原上下文决定是否写日记，模型容量不够时先撤下参考块。无内容时不增加消息或模型调用。有资料时每次带上它的请求都会计入输入用量，实际缓存命中由服务商决定。
+- **数据边界**　参考块本身不写入聊天历史、事实、检索索引或日记。它会随请求送给模型，模型引用到回复或工具参数中的内容仍按原规则处理。启用完整诊断时也可能看到实际请求。不要返回密钥、未获准发送的隐私或需要严格隔离的原始资料。
 
 ### 静默会话背景（兼容新增）
 

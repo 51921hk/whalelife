@@ -12,6 +12,7 @@ export type { ModelChoice, ModelConnection, ModelsAPI } from "./model-connection
 import type { PersonaChoice, SessionAPI, SessionQueuedTransientRun } from "./plugin-api.ts";
 import { transientContext } from "./session-isolation.ts";
 import { transientTask } from "./session-task.ts";
+import { guardContextRun } from "./session-context-provider.ts";
 import { createHash } from "node:crypto";
 export type { PersonaChoice, SessionAPI, SessionRun } from "./plugin-api.ts";
 
@@ -37,7 +38,7 @@ export function pluginServices(config: any, modelConfig: ModelConfig, sessions: 
         return { channel: "plugin", account: owner, peer: id, persona, permission: permission ?? p.permission ?? "off",
           origin: pluginOrigin(owner, origin), signal: extra ? AbortSignal.any([signal, extra]) : signal };
       };
-      const run = async (input: SessionQueuedTransientRun, transient = false, queued = false) => {
+      const run = guardContextRun(async (input: SessionQueuedTransientRun, transient: boolean = false, queued: boolean = false) => {
         check();
         const task = transientTask(input.task, transient);
         input = { ...input, origin: input.origin ? { ...input.origin } : undefined,
@@ -64,7 +65,7 @@ export function pluginServices(config: any, modelConfig: ModelConfig, sessions: 
           queued ? { wait: true, priority: input.priority, key: input.key, beforeRun: input.beforeRun,
             scope: task ? taskQueueScope : input.context ? isolatedQueueScope : queueScope } : undefined,
           undefined, input.context, task, undefined);
-      };
+      });
       return {
         isolatedContext: true,
         transientTaskData: true,
@@ -72,6 +73,7 @@ export function pluginServices(config: any, modelConfig: ModelConfig, sessions: 
         create(name = "") { check(); return sessions.create(name, signal); },
         current() { check(); return sessions.current({}, signal); },
         appendContext(input) { check(); return sessions.appendContext(owner, input, signal); },
+        registerContextProvider(provider) { check(); return sessions.contextProviders.register(owner, signal, provider); },
         async currentPersona() {
           check();
           const persona = config.channels.web.persona;

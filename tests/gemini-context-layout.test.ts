@@ -81,6 +81,71 @@ function testReferenceLayout(title: string, verify: (t: TestContext, f: Awaited<
   }
 }
 
+for (const [layout, base, model] of [
+  ["standard", "https://relay.example/v1", "example-chat"],
+  ["stable", "https://api.deepseek.com", "deepseek-chat"],
+  ["gemini", official, "gemini-test"],
+  ["glm", bigmodel, "glm-5.3-flash"],
+]) test(`${layout} keeps the original request prefix and only adds plugin context for this turn`, async t => {
+  const f = await fixture(t);
+  f.config.providers[0].base_url = base;
+  f.config.models[0].model = model;
+  assert.equal(sessionContextLayout({ base_url: base, model }, false, true), layout);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-09T04:00:00Z") });
+  const incoming = { ...route, permission: "full" as const };
+  const question = "帮我记录今天的潮位";
+  const marker = "PLUGIN_ONLY_TIDE_062";
+  // Identical histories in separate sessions allow comparison of the actual encoded request bodies.
+  for (const session of ["one", "empty", "active"]) {
+    if (session !== "one") await f.memory.saveSessionMeta(session, {});
+    for (const [role, text] of [["user", "东堤测点记录。".repeat(400)], ["assistant", "已收到历史记录。"]]) {
+      await f.memory.appendEvent({ session, type: "message", role, text,
+        ts: "2026-12-08T04:00:00Z", timezone: "Asia/Shanghai" });
+    }
+  }
+  const chat = (id: string) => f.sessions.chat(id, question, noop, undefined, undefined, incoming);
+  await chat("one");
+  const baseline = f.requests[0];
+  const calls: string[] = [];
+  const unregister = f.sessions.contextProviders.register("probe", new AbortController().signal, ({ sessionId }) => {
+    calls.push(sessionId);
+    return sessionId === "active" ? marker : "";
+  });
+  await f.sessions.contextStatus("empty", incoming);
+  assert.deepEqual(calls, [], "preview must not invoke plugins");
+  await chat("empty");
+  assert.equal(JSON.stringify(f.requests[1]), JSON.stringify(baseline));
+
+  let ran = 0;
+  f.behavior.call = async () => { ran++; return { ok: true, result: "已记录" }; };
+  f.behavior.delta = () => f.requests.length === 3 ? {
+    reasoning_content: "temporary tide calculation",
+    tool_calls: [{ index: 0, id: "tide-1", type: "function", function: { name: "record_tide", arguments: "{}" } }],
+  } : { content: "潮位已记录。" };
+  await chat("active");
+  assert.deepEqual(calls, ["empty", "active"]);
+  assert.equal(ran, 1);
+  assert.equal(f.requests.length, 4);
+  const [first, next] = f.requests.slice(2);
+  const block = first.messages.at(-2);
+  assert.equal(block.role, "user");
+  assert.match(block.content, /"plugin"\s*:\s*"probe"/);
+  assert.ok(block.content.includes(marker));
+  assert.deepEqual(first.messages.at(-1), { role: "user", content: question });
+  assert.deepEqual({ ...first, messages: first.messages.toSpliced(-2, 1) }, baseline);
+  assert.deepEqual(next.messages.slice(0, first.messages.length), first.messages);
+  assert.equal(JSON.stringify(next).split(marker).length - 1, 1);
+  assert.deepEqual(next.tools, first.tools);
+  assert.equal(next.messages.at(-1).tool_call_id, "tide-1");
+  const records = await f.memory.readSession("active");
+  assert.ok(!JSON.stringify(records).includes(marker));
+  assert.equal(records.at(-1).text, "潮位已记录。");
+  unregister();
+  await chat("active");
+  assert.ok(!JSON.stringify(f.requests.at(-1)).includes(marker));
+  assert.deepEqual(calls, ["empty", "active"]);
+});
+
 testReferenceLayout("retains identical persona and long history before changing turn references", async (t, f) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-09T04:00:00Z") });
   for (let i = 0; i < 32; i++) await f.memory.appendEvent({
