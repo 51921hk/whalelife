@@ -466,6 +466,26 @@ class ConsoleApp {
       this.updateChatControls();
     }
   }
+  async renameSession() {
+    const id = this.state.session;
+    if (!id) return;
+    const current = this.state.sessionName || "";
+    this.dialog(
+      "会话改名",
+      `<label for="rename-session-name">名称</label><input id="rename-session-name" name="name" maxlength="80" required value="${e(current)}" placeholder="给这个会话取个名字">`,
+      async (data) => {
+        const name = String(data.get("name") || "").trim();
+        if (!name) throw Error("名称不能为空");
+        await api("/api/memory/session/rename", { id, name });
+        this.state.sessionName = name;
+        const item = (this.state.sessions || []).find((x) => x.id === id);
+        if (item) item.name = name;
+        if (this.state.page === "chat") this.render();
+        this.toast("会话名称已保存");
+      },
+      "保存名称",
+    );
+  }
   async syncSession(input, options = {}) {
     if (this.state.chatBusy || (!input && this.sessionChanging)) return;
     const sequence = ++this.sessionSync;
