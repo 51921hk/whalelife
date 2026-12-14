@@ -6,7 +6,7 @@
 
 WhaleLife 是本地运行的 AI 伙伴框架。你可以在 QQ 和网页里与它聊天，通过插件让它浏览网页、看 B 站或使用电脑，也可以邀它一起玩桌游。主干统一管理它的人格、会话和记忆，让这些入口与能力围绕**同一个它**工作。
 
-[开始使用](#开始使用) · [插件目录](market/README.md) · [开发社区游戏](#开发社区游戏) · [使用指南](architecture/USAGE.md) · [交流与参与](#交流与参与)
+[开始使用](#开始使用) · [官方插件](market/README.md#官方插件) · [社区插件](market/README.md#社区插件) · [开发社区游戏](#开发社区游戏) · [使用指南](architecture/USAGE.md) · [交流与参与](#交流与参与)
 
 ![WhaleLife：同一个大脑，用人格、会话与记忆连接不同渠道和插件能力](architecture/assets/conversation-continuity.svg)
 
