@@ -104,7 +104,7 @@ test("the console toggles the outbound proxy, tests the connection and relays th
 test("the settings panel renders the proxy switch, address fields and a connection test", async () => {
   const mod: any = await import(new URL("../core/ui/network-settings.js", import.meta.url).href);
   const loading = mod.networkSettingsContent({ networkSettings: undefined });
-  assert.match(loading, /网络代理/);
+  assert.match(loading, /出网代理/);
   assert.match(loading, /读取中/);
   const data = {
     revision: "rev-1",
