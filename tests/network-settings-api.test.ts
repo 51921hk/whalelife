@@ -55,6 +55,10 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     const login = await fetch(base + "/api/login", { method: "POST", body: JSON.stringify({ password: "test-password" }) });
     assert.equal(login.status, 200);
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    // 新 UI 模块必须在 /ui/ 白名单里，否则浏览器 import 会 404 并拖垮整个 views.js。
+    const asset = await rawGet("/ui/network-settings.js", cookie);
+    assert.equal(asset.status, 200);
+    assert.match(asset.body, /networkSettingsContent/);
     const json = async (path: string, body?: unknown) => {
       const response = await fetch(base + path, body === undefined
         ? { headers: { Cookie: cookie } }

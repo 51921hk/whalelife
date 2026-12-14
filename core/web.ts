@@ -170,6 +170,7 @@ export async function startWeb(config: any, services: any, runtime: any) {
     "plugin-updates.js",
     "host-updates.js",
     "console-access.js",
+    "network-settings.js",
     "personas.js",
     "memory.js",
     "context.js",
