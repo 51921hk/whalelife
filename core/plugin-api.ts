@@ -171,6 +171,17 @@ export type SessionBackgroundInput = {
   occurred_at?: string;
 };
 export type SessionBackgroundReceipt = { id: string; recordIds: string[]; duplicate: boolean };
+/** First user input only. No prompt, credentials, history, attachments or mutable session objects. */
+export type SessionContextInput = Readonly<{
+  sessionId: string;
+  personaId: string;
+  channel: string;
+  text: string;
+  signal: AbortSignal;
+}>;
+/** Return a brief reference for this conversation turn. A blank result contributes nothing. */
+export type SessionContextProvider = (input: SessionContextInput) =>
+  string | null | undefined | Promise<string | null | undefined>;
 export interface ContextPolicy {
   /** Enables future automatic diary generation; disabling keeps valid saved diaries in history. */
   diary_enabled?: boolean;
@@ -224,6 +235,8 @@ export interface SessionAPI {
   currentPersona?(): Promise<string>;
   /** Optional: persist background without a model call or a user/assistant message. */
   appendContext?(input: SessionBackgroundInput): Promise<SessionBackgroundReceipt>;
+  /** One optional provider per plugin. Automatically removed on stop. Never invoked for transient runs. */
+  registerContextProvider?(provider: SessionContextProvider): Dispose;
   context(id: string, persona: string): Promise<SessionContext>;
   run(input: SessionRun): Promise<string>;
   /** The input is plugin context for this run only; it is never saved as a user message. */

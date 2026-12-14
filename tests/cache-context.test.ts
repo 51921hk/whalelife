@@ -48,6 +48,55 @@ async function fixture(t: TestContext) {
     recall: (text: string) => { recalled = [{ id: text, kind: "experience", text, source: "plugin", ts: "2026-11-02T00:00:00Z", origin: { plugin: "probe" } }]; } };
 }
 
+test("optional context cannot trigger a diary, truncate history or block a full request", async t => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-14T00:00:00Z") });
+  const text = "继续刚才的话题", history = "不可丢弃的历史".repeat(80);
+  const run = async (session: string) => {
+    await f.memory.saveSessionMeta(session, {});
+    for (const role of ["user", "assistant"])
+      await f.memory.appendEvent({ session, type: "message", role, text: history, ts: "2026-12-13T21:00:00Z" });
+    await f.sessions.chat(session, text, () => {});
+  };
+  await run("one");
+  const baseline = estimateTokens(promptText(f.requests[0]) + "[]") + 512;
+  f.sessions.contextProviders.register("probe", new AbortController().signal, () => "背景".repeat(200));
+  f.config.models[0].context_window = baseline + 100;
+  await run("tight");
+  assert.deepEqual(f.requests[1], f.requests[0]);
+  f.config.memory.diary_enabled = true;
+  f.config.models[0].context_window = Math.ceil((baseline + 100) / 0.8);
+  await run("diary");
+  assert.equal(f.requests.length, 3);
+  assert.match(f.requests[2].at(-2).content, /背景背景/);
+  assert.deepEqual(f.requests[2].toSpliced(-2, 1), f.requests[0]);
+});
+
+test("tool results take precedence over turn references without replay or changing tool permissions", async t => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-14T00:00:00Z") });
+  const route = { channel: "bridge", account: "bot", peer: "peer", persona: "p", permission: "full" as const };
+  let sent = 0, lookups = 0;
+  f.tools.entries = new Map([["lookup", { origin: { plugin: "normal" } }]]);
+  f.tools.list = () => [{ type: "function", function: { name: "lookup", parameters: { type: "object" } } }];
+  f.tools.call = async (_name: string, _args: unknown, session: any) => {
+    sent++;
+    return { ok: true, result: { permission: session.permission, text: "回执".repeat(350) } };
+  };
+  f.respond(() => f.requests.length % 2 ? { ...answer(""), toolCalls: [{ id: "one", name: "lookup", arguments: "{}" }] } : answer());
+  const run = (id: string) => f.sessions.chat(id, "帮我查一下", () => {}, undefined, undefined, route);
+  await run("one");
+  f.config.models[0].context_window = estimateTokens(promptText(f.requests[1]) + JSON.stringify(f.tools.list())) + 512 + 20;
+  f.sessions.contextProviders.register("probe", new AbortController().signal, () => { lookups++; return "短暂参考"; });
+  await f.memory.saveSessionMeta("two", {});
+  await run("two");
+  assert.equal(lookups, 1);
+  assert.equal(sent, 2, "one actual call per conversation");
+  assert.match(f.requests[2].at(-2).content, /短暂参考/);
+  assert.deepEqual(f.requests[3], f.requests[1]);
+  assert.match(f.requests[3].at(-1).content, /full/);
+});
+
 test("outbound function definitions stay byte-identical after re-registration", async t => {
   const requests: any[] = [];
   t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
