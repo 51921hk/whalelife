@@ -1,0 +1,234 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 本体审核：把 architecture/RELEASING.md 与 AGENTS.md 的交付前核对项自动化，PR 上自动跑。
+# 与 ci.yml 分工：ci.yml 管代码正确性，本工作流管交付合规。两条都绿才具备合并与发版条件。
+name: 本体审核
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: 仓库规则
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 确定比对基线
+        id: base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-}"
+          if [ -z "$base" ]; then base=$(git rev-parse HEAD^); fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
+      - name: 冻结的兼容样本不得改动
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          set -euo pipefail
+          # 只保护已经冻结的样本目录；后续新契约在 tests/fixtures/plugin-contract/ 下
+          # 新增别的日期样本属于预期行为，不能连坐判失败。
+          changed=$(git diff --name-only "$BASE" HEAD -- tests/fixtures/plugin-contract/2026-10-29/)
+          if [ -n "$changed" ]; then
+            echo "::error::冻结的插件兼容样本被修改："
+            echo "$changed"
+            echo "按 AGENTS.md，2026-10-29/ 下的旧样本只可新增，不能改代码、manifest、摘要值或弱化断言。"
+            exit 1
+          fi
+          echo "冻结样本未被改动"
+
+      - name: 不得提交配置、记忆与密钥
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only --diff-filter=ACMR "$BASE" HEAD)
+          bad=$(printf '%s\n' "$changed" |
+            grep -E '^(config|memory|logs|backups|data|docs|\.artifacts|\.whalelife-updates)/|^\.env|(^|/)\.env\.|\.(pem|key|p12|pfx)$' || true)
+          plugin=$(printf '%s\n' "$changed" | grep -E '^plugins/' | grep -vx 'plugins/AGENTS.md' || true)
+          if [ -n "$bad$plugin" ]; then
+            echo "::error::提交里包含不应入库的配置、记忆、日志或密钥："
+            printf '%s\n' "$bad" "$plugin" | sed '/^$/d'
+            exit 1
+          fi
+          echo "没有配置、记忆、日志或密钥文件"
+
+      - name: 新增源码要带 SPDX 声明
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for file in $(git diff --name-only --diff-filter=A "$BASE" HEAD -- '*.ts' '*.mjs' '*.js' '*.sh'); do
+            case "$file" in tests/fixtures/*) continue ;; esac
+            found=$(head -5 "$file" | grep -c 'SPDX-License-Identifier' || true)
+            if [ "$found" -lt 1 ]; then
+              echo "::error file=$file::新增源码缺少 SPDX 许可声明"
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then
+            echo "新增源文件按 AGENTS.md 需带版权与 SPDX 声明，参考现有文件的文件头。"
+            exit 1
+          fi
+          echo "新增源码的许可声明齐全"
+
+      - name: 许可文件齐全
+        run: |
+          set -euo pipefail
+          for file in LICENSE LICENSE-ADDITIONAL NOTICE.md THIRD_PARTY_NOTICES.md; do
+            if ! git ls-files --error-unmatch "$file" > /dev/null 2>&1; then
+              echo "::error::发行包必需的 $file 未入库"
+              exit 1
+            fi
+          done
+          echo "四个许可文件都在版本库里"
+
+      - name: 版本号三处一致
+        run: |
+          set -euo pipefail
+          node -e '
+            const pkg = require("./package.json");
+            const lock = require("./package-lock.json");
+            const problems = [];
+            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(pkg.version))
+              problems.push("package.json 的版本 " + pkg.version + " 不是 x.y.z 形式");
+            if (lock.version !== pkg.version)
+              problems.push("package-lock.json 顶层版本 " + lock.version + " 与 package.json " + pkg.version + " 不一致");
+            if (lock.name !== pkg.name)
+              problems.push("package-lock.json 的包名 " + lock.name + " 与 package.json " + pkg.name + " 不一致");
+            const root = lock.packages && lock.packages[""];
+            if (!root) problems.push("package-lock.json 缺少根包记录");
+            else if (root.version !== pkg.version)
+              problems.push("package-lock.json 根包版本 " + root.version + " 与 package.json " + pkg.version + " 不一致");
+            for (const problem of problems) console.error("::error::" + problem);
+            if (problems.length) process.exit(1);
+            console.log("版本一致：" + pkg.name + "@" + pkg.version);
+          '
+
+  compat:
+    name: 插件兼容门槛
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      # RELEASING.md 指定的交付检查命令：主干改动必须让已有合规插件原样运行。
+      - name: npm run test:compat
+        run: npm run test:compat
+
+  host-package:
+    name: 本体发行包（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-latest
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+          - name: Windows x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      # 用相对路径：Windows 上 $RUNNER_TEMP 是 D:\a\_temp 这种反斜杠写法，在 bash 里不可靠。
+      - name: 构建发行包
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci/dist
+          node tools/build-host-release.mjs .ci/dist | tee .ci/build.json
+
+      - name: 核对发行包与更新清单
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > .ci/verify-host.mjs <<'JS'
+          import { createHash } from "node:crypto";
+          import { readFileSync, statSync } from "node:fs";
+          import { gunzipSync } from "node:zlib";
+
+          const [buildPath, dist] = process.argv.slice(2);
+          const build = JSON.parse(readFileSync(buildPath, "utf8"));
+          const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+          const expectedName = "whalelife-v" + pkg.version + ".wlhost.gz";
+          const manifestName = "whalelife-update.json";
+          // 构建工具回报的是绝对路径，这里只比对文件名，避免不同平台的分隔符差异。
+          const baseName = value => String(value).split(/[\\/]/).pop();
+          const manifestPath = dist + "/" + manifestName;
+          const archivePath = dist + "/" + expectedName;
+          const problems = [];
+          const fail = message => problems.push(message);
+
+          if (baseName(build.path) !== expectedName) fail("构建产物名不是 " + expectedName + "，实际 " + build.path);
+          if (baseName(build.manifestPath) !== manifestName) fail("更新清单名不是 " + manifestName);
+          const archive = readFileSync(archivePath);
+          const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+          if (manifest.format !== 1) fail("清单 format 应为 1，实际 " + manifest.format);
+          if (manifest.version !== pkg.version) fail("清单版本 " + manifest.version + " 与 package.json " + pkg.version + " 不一致");
+          if (manifest.size !== archive.length) fail("清单 size " + manifest.size + " 与实际 " + archive.length + " 不一致");
+          if (statSync(archivePath).size !== archive.length) fail("产物文件大小异常");
+          if (manifest.sha256 !== createHash("sha256").update(archive).digest("hex")) fail("清单 sha256 与实际文件不一致");
+          if (archive.length > 40 * 1024 ** 2) fail("发行包超过 40 MiB 上限");
+          const raw = gunzipSync(archive, { maxOutputLength: 120 * 1024 ** 2 });
+          const end = raw.subarray(0, 2 * 1024 ** 2).indexOf(10);
+          if (end <= 0) fail("发行包缺少文件清单");
+          else {
+            const header = JSON.parse(raw.subarray(0, end).toString("utf8"));
+            if (header.format !== 1) fail("发行包 format 应为 1");
+            if (header.version !== pkg.version) fail("发行包版本与 package.json 不一致");
+            const total = header.files.reduce((sum, item) => sum + item.size, 0);
+            if (end + 1 + total !== raw.length) fail("发行包长度与清单不符");
+            for (const required of ["package.json", "core/index.ts", "market/catalog.json"])
+              if (!header.files.some(item => item.path === required)) fail("发行包缺少 " + required);
+          }
+          for (const problem of problems) console.error("::error::" + problem);
+          if (problems.length) process.exit(1);
+          console.log("发行包校验通过：" + expectedName + "（" + archive.length + " 字节）");
+          JS
+          node .ci/verify-host.mjs .ci/build.json .ci/dist
+
+      - name: 清理构建产物
+        if: always()
+        shell: bash
+        run: rm -rf .ci

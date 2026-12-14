@@ -1,0 +1,202 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 交付检查：类型检查、多平台单元测试、镜像冒烟。推 main / 开 PR / 手动都能触发。
+# 单测在 Linux x64、Linux arm64、Windows x64 三个平台实跑，不按开发机裁剪。
+# 只改文档不触发（见 paths-ignore）。
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "pr-assets/**"
+      - "LICENSE"
+      - "LICENSE-ADDITIONAL"
+      - ".github/ISSUE_TEMPLATE/**"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "pr-assets/**"
+      - "LICENSE"
+      - "LICENSE-ADDITIONAL"
+      - ".github/ISSUE_TEMPLATE/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 类型检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: tsc --noEmit
+        run: npm run check
+
+  test:
+    name: 单元测试（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-latest
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+          - name: Windows x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: node --test
+        run: npm test
+
+  image:
+    name: 镜像冒烟
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 校验 Compose 配置
+        run: docker compose config --quiet
+
+      - name: 构建镜像
+        run: docker build -t whalelife:ci .
+
+      - name: 启动容器并检查控制台
+        run: |
+          set -euo pipefail
+          data="$RUNNER_TEMP/data"
+          mkdir -p "$data"
+          docker run -d --name whalelife-ci \
+            -p 9270:9270 \
+            -v "$data:/app" \
+            --security-opt no-new-privileges:true \
+            --stop-timeout 30 \
+            -e WHALELIFE_WEB_PASSWORD=ci-smoke-password \
+            whalelife:ci
+
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:9270/; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            echo "::error::控制台未在 120 秒内就绪"
+            docker logs whalelife-ci
+            exit 1
+          fi
+
+          curl -fsS -c "$RUNNER_TEMP/cookies" \
+            -H 'Content-Type: application/json' \
+            -d '{"password":"ci-smoke-password"}' \
+            http://127.0.0.1:9270/api/login > /dev/null
+          status=$(curl -fsS -b "$RUNNER_TEMP/cookies" http://127.0.0.1:9270/api/status)
+          echo "$status"
+          case "$status" in
+            *'"core":"running"'*) echo "控制台可登录，核心在运行" ;;
+            *) echo "::error::/api/status 未返回运行状态"; exit 1 ;;
+          esac
+
+      - name: 检查程序同步与降权
+        run: |
+          set -euo pipefail
+          uid=$(docker exec whalelife-ci awk '/^Uid:/{print $2}' /proc/1/status)
+          if [ "$uid" != "1000" ]; then
+            echo "::error::应用进程不是 uid 1000，实际是 $uid"
+            exit 1
+          fi
+          docker exec whalelife-ci test -f /app/core/index.ts
+          docker exec whalelife-ci test -f /app/.program-stamp
+          docker exec whalelife-ci node -e '
+            const config = JSON.parse(require("fs").readFileSync("/app/config/config.json", "utf8"));
+            const web = config.web || {};
+            if (web.host !== "0.0.0.0") throw Error("web.host 应为 0.0.0.0，实际 " + web.host);
+            if (web.lan_enabled !== true) throw Error("web.lan_enabled 未开启");
+            if (web.password !== "ci-smoke-password") throw Error("WHALELIFE_WEB_PASSWORD 未写回配置");
+          '
+          echo "程序已同步进数据卷，配置与环境变量生效，应用进程已降权"
+
+      - name: 检查 root 模式
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/data-root"
+          docker run -d --name whalelife-ci-root \
+            -p 9271:9270 \
+            -v "$RUNNER_TEMP/data-root:/app" \
+            -e WHALELIFE_WEB_PASSWORD=ci-smoke-root \
+            -e WHALELIFE_RUN_AS=root \
+            whalelife:ci
+
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:9271/; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            echo "::error::root 模式的控制台未就绪"
+            docker logs whalelife-ci-root
+            exit 1
+          fi
+
+          uid=$(docker exec whalelife-ci-root awk '/^Uid:/{print $2}' /proc/1/status)
+          if [ "$uid" != "0" ]; then
+            echo "::error::WHALELIFE_RUN_AS=root 时应用进程应为 uid 0，实际是 $uid"
+            exit 1
+          fi
+          docker exec whalelife-ci-root test -f /app/core/index.ts
+          # 用 grep -c 读完整个管道：grep -q 命中即退出，会让 docker logs 收到 SIGPIPE，
+          # 配合 pipefail 直接把作业判失败。
+          found=$(docker logs whalelife-ci-root 2>&1 | grep -c "WHALELIFE_RUN_AS=root" || true)
+          if [ "$found" -lt 1 ]; then
+            echo "::error::root 模式没有打印跳过降权的提示"
+            exit 1
+          fi
+          echo "root 模式跳过降权，程序文件仍然同步"
+
+      - name: 失败时导出容器日志
+        if: failure()
+        run: |
+          docker logs whalelife-ci 2>&1 || true
+          docker logs whalelife-ci-root 2>&1 || true
+
+      - name: 清理容器
+        if: always()
+        run: |
+          docker rm -f whalelife-ci whalelife-ci-root 2>/dev/null || true

@@ -56,13 +56,32 @@ WhaleLife 是本地运行的 AI 伙伴框架。你可以在 QQ 和网页里与�
 
 ### Docker 部署
 
-也可以直接用预编译镜像（GitHub Actions 构建，支持 amd64 / arm64），宿主机不用装 Node.js：
+也可以用预编译镜像（GitHub Actions 构建，支持 amd64 / arm64），宿主机不用装 Node.js。
+
+> **镜像什么时候可用**：镜像由本仓库的「Docker 镜像」工作流在推 `v*` 标签时构建。
+> 还没跑过任何正式标签时，`:latest` 不存在，下面的命令会拉取失败。
+> 这种情况下改用**从源码构建**，见 [Docker 部署说明](docker/README.md) 的「从源码构建」一节。
+
+**Compose**：在仓库根目录执行，使用仓库自带的 `docker-compose.yml`。
 
 ```bash
 docker compose up -d
+docker compose logs -f   # 首次启动会打印一次控制台访问密码
 ```
 
-首次启动会在数据卷里生成 `config/config.json`，并在 `docker compose logs` 里打印一次访问密码；浏览器打开 `http://localhost:9270` 登录后开始配置模型与人格。镜像标签、环境变量、数据卷、备份与升级方式见 [Docker 部署说明](docker/README.md)。
+**命令行**：没有源码时直接拉镜像，数据卷、端口与上面的 Compose 一致。
+
+```bash
+docker run -d --name whalelife --restart unless-stopped \
+  -p 9270:9270 \
+  -v "$PWD/data:/app" \
+  --security-opt no-new-privileges:true \
+  --stop-timeout 30 \
+  ghcr.io/iinukami/whalelife:latest
+docker logs whalelife    # 首次启动会打印一次控制台访问密码
+```
+
+两种方式的数据都落在宿主机的 `./data`，只挂这一个目录，不要拆成多个子目录挂载。首次启动会在数据卷里生成 `config/config.json`；浏览器打开 `http://localhost:9270`，用日志里的密码登录后配置模型与人格。镜像标签、环境变量、数据卷、备份与升级方式见 [Docker 部署说明](docker/README.md)。
 
 ## 插件
 

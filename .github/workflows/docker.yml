@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
 #
-# 预编译 WhaleLife 镜像并推送到 GHCR：只在推 v* 标签时构建（推 main 与 PR 都不触发）。
-# v* 标签产出精确版本号（及 sha-<commit>）；正式版额外产出 0.1.x / 0.1 / latest。
+# 预编译镜像并推送到 GHCR：只在推 v* 标签时构建（推 main 与 PR 都不触发）。
+# 产出精确版本号与 sha-<commit>；正式版额外产出 0.1.x / 0.1 / latest。
 name: Docker 镜像
 
 on:

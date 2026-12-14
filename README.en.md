@@ -51,13 +51,32 @@ The default persona is **鲸鲸** (Jingjing). Use **人格配置** (persona sett
 
 ### Run with Docker
 
-Prebuilt images are built by GitHub Actions for `amd64` and `arm64`, so the host does not need Node.js:
+Prebuilt images are built by GitHub Actions for `amd64` and `arm64`, so the host does not need Node.js.
+
+> **When the image is available**: the image is built by this repository's **Docker 镜像** workflow on `v*` tag push.
+> Until a release tag has run, `:latest` does not exist and the commands below fail to pull.
+> In that case build from source instead — see the "从源码构建" section of [docker/README.md](docker/README.md).
+
+**Compose** — run from the repository root, using the bundled `docker-compose.yml`:
 
 ```bash
 docker compose up -d
+docker compose logs -f   # prints the console password once on first start
 ```
 
-The first start creates `config/config.json` inside the data volume and prints the console password once in `docker compose logs`. Open `http://localhost:9270`, sign in, then add a model and choose a persona. Image tags, environment variables, volumes, backups and upgrades are documented in [docker/README.md](docker/README.md) (Chinese).
+**Command line** — pull the image directly when you have no source checkout; same data volume and port as Compose:
+
+```bash
+docker run -d --name whalelife --restart unless-stopped \
+  -p 9270:9270 \
+  -v "$PWD/data:/app" \
+  --security-opt no-new-privileges:true \
+  --stop-timeout 30 \
+  ghcr.io/iinukami/whalelife:latest
+docker logs whalelife    # prints the console password once on first start
+```
+
+Both keep data in `./data` on the host and mount only that one directory; do not split it into per-subdirectory mounts. The first start creates `config/config.json` inside the volume. Open `http://localhost:9270`, sign in with the password from the logs, then add a model and choose a persona. Image tags, environment variables, volumes, backups and upgrades are documented in [docker/README.md](docker/README.md) (Chinese).
 
 ### Let DSH help you install
 

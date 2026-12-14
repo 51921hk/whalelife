@@ -1,0 +1,175 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 更新日志：推 v* 标签时用 git-cliff（配置见 .github/cliff.toml）生成，作为工件供维护者取用。
+# 不创建、不公开 Release——正式发版由人工按 architecture/RELEASING.md 建草稿、传两份附件后公开。
+# 自动公开会抢先占住 Latest，控制台随即拿不到更新清单。
+# 两段式生成：先 `git cliff --context` 导出上下文并补 PR 关联，再 `--from-context` 回灌渲染。
+name: 更新日志
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已存在的标签，例如 v0.1.18
+        required: true
+
+concurrency:
+  group: release-${{ github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  # 只读：本工作流只生成更新日志工件，不创建或修改 Release。
+  contents: read
+  pull-requests: read
+
+jobs:
+  release:
+    name: 生成更新日志
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 确定标签
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then tag="$INPUT_TAG"; else tag="$RUN_TAG"; fi
+          if [ -z "$tag" ]; then
+            echo "::error::无法确定要发版的标签"
+            exit 1
+          fi
+          # docker.yml 也可以手动触发，那种运行没有版本标签，跳过而不是报错。
+          case "$tag" in
+            v[0-9]*) ;;
+            *)
+              if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+                echo "::error::标签必须以 v 加版本号开头，当前是 $tag"
+                exit 1
+              fi
+              echo "::notice::$tag 不是版本标签，跳过发版"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: 检出源码
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+
+      - name: 核对版本号
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::标签 $TAG 与 package.json 的版本 $version 不一致"
+            exit 1
+          fi
+          echo "标签与版本一致：$TAG"
+
+      - name: 计算提交范围
+        id: range
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null || true)
+          # 首个版本没有上一个标签时，从根提交开始。
+          if [ -z "$previous" ]; then
+            previous=$(git rev-list --max-parents=0 "$TAG" | head -1)
+          fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "args=$previous..$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: 导出提交上下文
+        if: steps.tag.outputs.skip != 'true'
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: .github/cliff.toml
+          args: ${{ steps.range.outputs.args }} --tag ${{ steps.tag.outputs.tag }} --context
+        env:
+          OUTPUT: ${{ runner.temp }}/context.json
+
+      - name: 关联 PR
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          CONTEXT: ${{ runner.temp }}/context.json
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/link-pr.cjs" <<'JS'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const file = process.argv[2];
+          const repository = process.env.GITHUB_REPOSITORY;
+          const server = process.env.GITHUB_SERVER_URL || "https://github.com";
+          const data = JSON.parse(fs.readFileSync(file, "utf8"));
+          const releases = Array.isArray(data) ? data : [data];
+          // 范围偶尔会跨过别的标签，只保留本次发布的那一段。
+          const target = releases.find(release => release.version === process.env.TAG) ?? releases.at(-1);
+          let linked = 0;
+          let total = 0;
+          for (const commit of target.commits ?? []) {
+            total += 1;
+            let number = "";
+            try {
+              number = execFileSync("gh",
+                [`api repos/${repository}/commits/${commit.id}/pulls --jq ".[0].number // empty"`],
+                { encoding: "utf8", shell: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
+            } catch {
+              number = "";
+            }
+            if (!number) continue;
+            commit.extra = { ...(commit.extra ?? {}), pr_number: Number(number),
+              pr_url: `${server}/${repository}/pull/${number}` };
+            linked += 1;
+          }
+          fs.writeFileSync(file, JSON.stringify([target]));
+          console.log(`已关联 ${linked}/${total} 个提交到 PR`);
+          JS
+          node "$RUNNER_TEMP/link-pr.cjs" "$CONTEXT"
+
+      - name: 渲染更新日志
+        if: steps.tag.outputs.skip != 'true'
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: .github/cliff.toml
+          args: --from-context ${{ runner.temp }}/context.json
+        env:
+          OUTPUT: ${{ runner.temp }}/notes.md
+
+      - name: 补完整对比链接
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          PREVIOUS: ${{ steps.range.outputs.previous }}
+          NOTES: ${{ runner.temp }}/notes.md
+        run: |
+          set -euo pipefail
+          printf '\n[完整对比](%s/%s/compare/%s...%s)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$PREVIOUS" "$TAG" >> "$NOTES"
+          cat "$NOTES"
+
+      - name: 上传更新日志工件
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes-${{ steps.tag.outputs.tag }}
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          retention-days: 90

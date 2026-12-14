@@ -1,15 +1,8 @@
 # Copyright (c) 2026 iinukami and contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
 # Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
-#
-# 使用 GitHub 预编译镜像：docker compose up -d
-# 想从当前源码构建：取消下面 build: . 的注释，然后 docker compose up -d --build
-# 数据落在宿主机 ./data；目录不用先建、也不用 sudo chown：
-# 容器以 root 起步，把属主对齐到 uid 1000 后立即降权运行。
 services:
   whalelife:
-    # 只有推 v* 标签才会构建镜像，:latest 要等第一个正式 tag 发布后才存在。
-    # 在那之前可以取消下面 build: . 的注释本地构建，或把标签换成已发布的版本号。
     image: ghcr.io/iinukami/whalelife:latest
     # build: .
     restart: unless-stopped
@@ -18,13 +11,9 @@ services:
     environment:
       WHALELIFE_WEB_HOST: "0.0.0.0"
       WHALELIFE_WEB_PORT: "9270"
-      # 首次启动会随机生成访问密码并只打印一次；想自己指定就取消下面这行的注释。
       # WHALELIFE_WEB_PASSWORD: "换成你自己的密码"
     volumes:
-      # 只挂一个目录：/app 既是运行根目录也是数据目录，必须在同一个文件系统里。
-      # 主干安装插件时在 plugins/ 与 .artifacts/ 之间建硬链接，恢复记忆时把整个
-      # memory 目录改名为同级回滚目录，拆成多个挂载点会跨设备失败。
-      # 程序文件不放在这里：容器启动时按镜像同步进来，换镜像即升级程序。
+      # 只挂 /app：程序与数据必须在同一文件系统，说明见 docker/README.md
       - ./data:/app
     stop_grace_period: 30s
     security_opt:
