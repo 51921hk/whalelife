@@ -120,6 +120,7 @@ test("the settings panel renders the proxy switch, address fields and a connecti
       result: { ok: true, url: "https://github.com", status: 200, ms: 321, mode: "proxy" },
     },
   });
+  assert.doesNotMatch(html, />出网代理</);
   assert.match(html, /id="network-proxy-enabled"[^>]*checked/);
   assert.match(html, /id="network-proxy-url"[^>]*value="http:\/\/127\.0\.0\.1:7890"/);
   assert.match(html, /id="network-proxy-no-proxy"/);

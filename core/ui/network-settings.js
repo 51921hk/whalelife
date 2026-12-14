@@ -13,9 +13,9 @@ const panelSelector = "[data-network-proxy]";
 export function networkSettingsContent(app) {
   const ui = app.networkSettings;
   if (!ui || ui.expanded !== true) return "";
-  if (ui.error && !ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">出网代理</div>
+  if (ui.error && !ui.data) return `<div class="pref-row"><div class="pref-info">
     <div class="pref-description">${e(ui.error)} <button type="button" class="btn link small" data-proxy-retry>重试</button></div></div></div>`;
-  if (!ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-title">出网代理</div><div class="pref-description">读取中…</div></div></div>`;
+  if (!ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-description">读取中…</div></div></div>`;
   const data = ui.data;
   const settings = data.settings ?? { enabled: false, url: "", no_proxy: "" };
   const busy = ui.saving || ui.testing;
@@ -25,9 +25,8 @@ export function networkSettingsContent(app) {
         : `连接失败：${e(ui.result.error || "未知错误")}，用时 ${ui.result.ms} ms（${ui.result.mode === "proxy" ? "经代理" : "直连"}）`)
     : "";
   return `<div class="pref-row"><div class="pref-info">
-      <label class="pref-title" for="network-proxy-enabled">出网代理</label>
       <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。</small></div>
-    <div class="pref-action"><input class="pref-toggle" id="network-proxy-enabled" type="checkbox" role="switch" aria-describedby="network-proxy-help"
+    <div class="pref-action"><input class="pref-toggle" id="network-proxy-enabled" type="checkbox" role="switch" aria-label="出网代理" aria-describedby="network-proxy-help"
       ${settings.enabled ? "checked" : ""} ${busy ? "disabled" : ""}></div></div>
   <div class="pref-detail pref-editor">
     <label class="pref-label" for="network-proxy-url">代理地址</label>
