@@ -851,6 +851,16 @@ label.pref-title { cursor: pointer; }
 .network-panel .panel-body {
   padding-bottom: 22px;
 }
+/* 说明文字单独一行时不要撑出大片留白。 */
+.network-panel .pref-row {
+  padding-block: 8px 10px;
+}
+.network-panel .pref-description {
+  margin-top: 0;
+}
+.network-panel .pref-detail {
+  margin-top: 8px;
+}
 .network-panel .panel-header:focus-visible {
   outline: 2px solid var(--accent-soft);
   outline-offset: 2px;
