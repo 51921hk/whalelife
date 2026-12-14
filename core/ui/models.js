@@ -18,6 +18,7 @@ const templates = [
   {
     id: "deepseek",
     label: "DeepSeek",
+    chatSubtitle: "DeepSeek 开放平台密钥",
     types: ["chat"],
     protocol: "openai-compatible",
     base_url: "https://api.deepseek.com",
@@ -38,6 +39,7 @@ const templates = [
   {
     id: "bailian-chat",
     label: "阿里云百炼",
+    chatSubtitle: "通义千问等百炼模型",
     types: ["chat"],
     protocol: "openai-compatible",
     base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -48,6 +50,7 @@ const templates = [
   {
     id: "zhipu",
     label: "智谱 GLM",
+    chatSubtitle: "智谱开放平台通用 API",
     types: ["chat"],
     protocol: "openai-compatible",
     base_url: "https://open.bigmodel.cn/api/paas/v4",
@@ -58,6 +61,7 @@ const templates = [
   {
     id: "openai",
     label: "OpenAI",
+    chatSubtitle: "OpenAI 开发者平台密钥",
     types: ["chat", "embedding"],
     protocol: "openai-compatible",
     base_url: "https://api.openai.com/v1",
@@ -68,6 +72,7 @@ const templates = [
   {
     id: "gemini",
     label: "Google Gemini",
+    chatSubtitle: "Google AI Studio 密钥",
     types: ["chat"],
     protocol: "openai-compatible",
     base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -79,6 +84,7 @@ const templates = [
   {
     id: "claude",
     label: "Anthropic Claude",
+    chatSubtitle: "Claude Console 密钥",
     types: ["chat"],
     protocol: "openai-compatible",
     base_url: "https://api.anthropic.com/v1",
@@ -89,6 +95,7 @@ const templates = [
   {
     id: "local",
     label: "本地服务 · OpenAI 兼容",
+    chatSubtitle: "填写本地模型服务地址",
     types: ["chat", "embedding"],
     protocol: "openai-compatible",
     base_url: "",
@@ -99,6 +106,7 @@ const templates = [
   {
     id: "custom",
     label: "自定义 · OpenAI 兼容",
+    chatSubtitle: "中转站或其他兼容服务",
     types: ["chat", "embedding", "rerank", "image", "stt", "tts", "custom"],
     protocol: "openai-compatible",
     base_url: "",
@@ -109,6 +117,7 @@ const templates = [
   {
     id: "plugin",
     label: "自定义协议 · 由插件调用",
+    chatSubtitle: "仅供对应插件调用",
     types: ["chat", "embedding", "rerank", "image", "stt", "tts", "custom"],
     protocol: "custom",
     base_url: "",
@@ -118,6 +127,11 @@ const templates = [
   },
 ];
 const providerLabel = (template) => template.label.split(" · ")[0];
+function templateSubtitle(template, type) {
+  if (type === "chat" && template.chatSubtitle) return template.chatSubtitle;
+  if (template.protocol === "dashscope") return "DashScope 原生嵌入接口";
+  return template.protocol === "openai-compatible" ? "OpenAI 兼容接口" : "由插件解释协议";
+}
 export const templatesFor = (type) =>
   templates.filter((t) => t.types.includes(type));
 function issueFor(config, model) {
@@ -1167,7 +1181,7 @@ function chooseTemplate(app) {
     )
       .map(
         (t, index) =>
-          `<button type="button" class="service-template" data-template="${t.id}"${index === 0 ? " autofocus" : ""}><span aria-hidden="true" class="connection-logo ${t.id === "dashscope" ? "bailian" : ""}">${e(t.mark)}</span><strong>${e(type === "chat" ? providerLabel(t) : t.label)}</strong><small>${t.protocol === "dashscope" ? "DashScope 原生嵌入接口" : t.protocol === "openai-compatible" ? "OpenAI 兼容接口" : "由插件解释协议"}</small>${icon("arrow")}</button>`,
+          `<button type="button" class="service-template" data-template="${t.id}"${index === 0 ? " autofocus" : ""}><span aria-hidden="true" class="connection-logo ${t.id === "dashscope" ? "bailian" : ""}">${e(t.mark)}</span><strong>${e(type === "chat" ? providerLabel(t) : t.label)}</strong><small>${e(templateSubtitle(t, type))}</small>${icon("arrow")}</button>`,
       )
       .join("")}</div>`,
     null,
