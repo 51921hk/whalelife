@@ -10,9 +10,7 @@ import { Logger } from "../core/logger.ts";
 import { startWeb } from "../core/web.ts";
 import { configureNetworkProxy } from "../core/network-proxy.ts";
 
-const port = 19274;
-
-function rawGet(path: string, cookie: string): Promise<{ status: number; body: string }> {
+function rawGet(port: number, path: string, cookie: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers: { Cookie: cookie } }, response => {
       const chunks: Buffer[] = [];
@@ -39,7 +37,8 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     },
   };
   const config = {
-    web: { host: "127.0.0.1", port, password: "test-password" },
+    // 端口交给系统分配，避免与其它并行测试文件抢固定端口。
+    web: { host: "127.0.0.1", port: 0, password: "test-password" },
     providers: [],
     channels: { web: { persona: "test", permission: "off" } },
     network: { enabled: false },
@@ -50,13 +49,14 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     sessions: { chat: async () => ({}), current: async () => "s1" },
     modelConfig: store,
   }, { list: () => [] });
+  const port = (app.server.address() as { port: number }).port;
   const base = "http://127.0.0.1:" + port;
   try {
     const login = await fetch(base + "/api/login", { method: "POST", body: JSON.stringify({ password: "test-password" }) });
     assert.equal(login.status, 200);
     const cookie = login.headers.get("set-cookie")!.split(";")[0];
     // 新 UI 模块必须在 /ui/ 白名单里，否则浏览器 import 会 404 并拖垮整个 views.js。
-    const asset = await rawGet("/ui/network-settings.js", cookie);
+    const asset = await rawGet(port, "/ui/network-settings.js", cookie);
     assert.equal(asset.status, 200);
     assert.match(asset.body, /networkSettingsContent/);
     const json = async (path: string, body?: unknown) => {
@@ -89,7 +89,7 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     globalThis.fetch = (async () => new Response(JSON.stringify({ official: [], community: [] }),
       { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
     try {
-      const catalog = await rawGet("/api/market-catalog", cookie);
+      const catalog = await rawGet(port, "/api/market-catalog", cookie);
       assert.equal(catalog.status, 200);
       assert.deepEqual(JSON.parse(catalog.body), { official: [], community: [] });
     } finally {
