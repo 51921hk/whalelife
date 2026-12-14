@@ -10,12 +10,6 @@ const endpoint = "/api/network";
 const testEndpoint = "/api/network/test";
 const panelSelector = "[data-network-proxy]";
 
-function summaryOf(data) {
-  const effective = data.effective ?? { enabled: false, source: null, url: "" };
-  if (!effective.enabled) return "未启用，全部直连";
-  return (effective.source === "settings" ? "界面配置" : "环境变量") + "：" + effective.url;
-}
-
 export function networkSettingsContent(app) {
   const ui = app.networkSettings;
   if (!ui || ui.expanded !== true) return "";
@@ -32,7 +26,7 @@ export function networkSettingsContent(app) {
     : "";
   return `<div class="pref-row"><div class="pref-info">
       <label class="pref-title" for="network-proxy-enabled">出网代理</label>
-      <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。当前：${e(summaryOf(data))}</small></div>
+      <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。</small></div>
     <div class="pref-action"><input class="pref-toggle" id="network-proxy-enabled" type="checkbox" role="switch" aria-describedby="network-proxy-help"
       ${settings.enabled ? "checked" : ""} ${busy ? "disabled" : ""}></div></div>
   <div class="pref-detail pref-editor">

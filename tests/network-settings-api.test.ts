@@ -103,9 +103,8 @@ test("the console toggles the outbound proxy, tests the connection and relays th
 
 test("the settings panel renders the proxy switch, address fields and a connection test", async () => {
   const mod: any = await import(new URL("../core/ui/network-settings.js", import.meta.url).href);
-  const loading = mod.networkSettingsContent({ networkSettings: undefined });
-  assert.match(loading, /出网代理/);
-  assert.match(loading, /读取中/);
+  // 折叠态（含读取中）面板内容为空，只由视图层渲染标题卡。
+  assert.equal(mod.networkSettingsContent({ networkSettings: undefined }), "");
   const data = {
     revision: "rev-1",
     settings: { enabled: true, url: "http://127.0.0.1:7890", no_proxy: "127.0.0.1" },
@@ -126,7 +125,9 @@ test("the settings panel renders the proxy switch, address fields and a connecti
   assert.match(html, /id="network-proxy-no-proxy"/);
   assert.match(html, /data-proxy-save/);
   assert.match(html, /data-proxy-test/);
-  assert.match(html, /界面配置：http:\/\/127\.0\.0\.1:7890/);
+  // 展开态只保留操作说明，不再显示「当前：环境变量：…」这类状态文本。
+  assert.doesNotMatch(html, /当前：/);
+  assert.doesNotMatch(html, /环境变量：/);
   assert.match(html, /HTTP 200.*321 ms.*经代理/);
   assert.doesNotMatch(html, /data-proxy-toggle/);
 });
