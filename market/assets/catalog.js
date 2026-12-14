@@ -7,7 +7,7 @@ window.WHALELIFE_CATALOG = {
   "official": [
     {
       "id": "qq",
-      "version": "0.27.1",
+      "version": "0.28.0",
       "name": "QQ",
       "author": "iinukami 和贡献者",
       "description": "在 QQ 私聊里延续 WhaleLife 的对话，和白名单好友收发消息。",
@@ -99,7 +99,7 @@ window.WHALELIFE_CATALOG = {
     },
     {
       "id": "games",
-      "version": "0.1.14",
+      "version": "0.1.15",
       "name": "游戏平台",
       "author": "iinukami 和贡献者",
       "description": "邀请鲸鲸同桌游戏、聊天，保存和回看本地对局。",
@@ -953,6 +953,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
           "sizeBytes": 83181,
           "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -965,6 +966,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
           "sizeBytes": 83181,
           "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -977,6 +979,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.13.3/three-old-cards-0.13.3.wlpkg.gz",
           "sizeBytes": 83181,
           "sha256": "665f79ef36a2e7f3d08f9ef0577efd2d4357611a702369cf0f9a8e41056b1355",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -989,6 +992,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
           "sizeBytes": 82689,
           "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -1001,6 +1005,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
           "sizeBytes": 82689,
           "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -1013,6 +1018,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.12.10/three-old-cards-0.12.10.wlpkg.gz",
           "sizeBytes": 82689,
           "sha256": "d469b19832916c7dbca9291861a97bdf77c4a64a1ee44bb5ea623622a0940a4c",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }
@@ -1025,6 +1031,7 @@ window.WHALELIFE_CATALOG = {
           "assetUrl": "https://github.com/handsomebigboy/whalelife-plugin-three-old-cards/releases/download/v0.8.0/three-old-cards-0.8.0.wlpkg.gz",
           "sizeBytes": 68786,
           "sha256": "9fd30a91faab48ddff9ff24f3bc7ff6522682c392417584e5f30c83733190e02",
+          "parentCompatibility": "minimum",
           "dependencies": {
             "games": "0.1.14"
           }

@@ -10,7 +10,8 @@ import { pathToFileURL } from "node:url";
 import { PluginRPC } from "./plugin-rpc.ts";
 import { createPluginHttpServer } from "./plugin-http-bridge.ts";
 import { inspectDeliveryBatch } from "./channel-inspection.ts";
-import type { DeliveryReference } from "./plugin-api.ts";
+import { guardContextRun, readContextProvider } from "./session-context-provider.ts";
+import type { DeliveryReference, SessionContextInput, SessionContextProvider } from "./plugin-api.ts";
 
 const { port, wake } = workerData;
 const send = (packet: any) => port.postMessage(packet);
@@ -30,10 +31,15 @@ peer.bind("entry", {
     // awaited work before it makes a new model RPC back to the host.
     const imageCallback = new AsyncLocalStorage<true>();
     const facades = new WeakMap<object, object>();
-    const imageFacade = (name: string, service: any) => {
-      if (!service || (name !== "llm" && name !== "channels")) return service;
+    const serviceFacade = (name: string, service: any) => {
+      if (!service || (name !== "llm" && name !== "channels" && name !== "sessions")) return service;
       const cached = facades.get(service);
       if (cached) return cached;
+      const registerContextProvider = (provide: SessionContextProvider) => {
+        if (typeof provide !== "function") throw Error("请提供上下文回调函数");
+        return service.registerContextProvider((input: SessionContextInput) => readContextProvider(provide, input));
+      };
+      const runs = new Map<string, (...args: any[]) => Promise<unknown>>();
       const chat = (options: any) => service.chat(imageCallback.getStore()
         ? { ...options, privateChannelImages: true } : options);
       const register = (adapter: any) => {
@@ -52,6 +58,11 @@ peer.bind("entry", {
         });
       };
       const facade = new Proxy(service, { get(target, key) {
+        if (name === "sessions" && key === "registerContextProvider") return registerContextProvider;
+        if (name === "sessions" && typeof key === "string" && ["run", "enqueue", "runTransient", "enqueueTransient"].includes(key)) {
+          if (!runs.has(key)) runs.set(key, guardContextRun(service[key]));
+          return runs.get(key);
+        }
         if (name === "llm" && key === "chat") return chat;
         if (name === "channels" && key === "register") return register;
         return Reflect.get(target, key);
@@ -61,7 +72,7 @@ peer.bind("entry", {
       return facade;
     };
     for (const key of ["apiVersion", "logger", "signal", "config", "llm", "memory", "approval", "channels", "models", "personas", "sessions"])
-      Object.defineProperty(ctx, key, { enumerable: true, get: () => imageFacade(key, remote[key]) });
+      Object.defineProperty(ctx, key, { enumerable: true, get: () => serviceFacade(key, remote[key]) });
     const registerTool = (tool: any, mode: "register" | "registerTransient" | "registerMultimodal") => remote.tools[mode]({ ...tool, run: async (...args: any[]) => {
         try { return await tool.run(...args); }
         catch (error) {
@@ -77,7 +88,7 @@ peer.bind("entry", {
       list: () => remote.tools.list(),
       call: (...args: any[]) => remote.tools.call(...args),
     });
-    ctx.get = (name: string, strict?: boolean) => ["web", "tools"].includes(name) ? ctx[name] : imageFacade(name, kernel.get(name, strict));
+    ctx.get = (name: string, strict?: boolean) => ["web", "tools"].includes(name) ? ctx[name] : serviceFacade(name, kernel.get(name, strict));
     ctx.optional = (name: string, listener: any) => {
       remote.signal.throwIfAborted();
       if (typeof listener !== "function") throw Error("可选服务需要状态回调");

@@ -1,0 +1,140 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "BUILD.json",
+      "size": 3368,
+      "sha256": "e63eb4c5dfc866099dc01c279acd4c541d693a24013bf974bc53af3a7b33fdea"
+    },
+    {
+      "path": "CONTRACT.md",
+      "size": 27084,
+      "sha256": "20a02b4b8f59c6142dd14b43f32cd37ec457731a84d4395be4bb8d4dda97abfd"
+    },
+    {
+      "path": "LICENSE",
+      "size": 34020,
+      "sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee"
+    },
+    {
+      "path": "LICENSE-ADDITIONAL",
+      "size": 2793,
+      "sha256": "b2aa304bb39dd49e60b509b44206913cc71144f7b9b88ee8d467e8a743130a49"
+    },
+    {
+      "path": "NOTICE.md",
+      "size": 312,
+      "sha256": "c3fe5268f43570d063f5d2401756f56698ff11bfdca00a4fb0ef1c0096be2823"
+    },
+    {
+      "path": "README.md",
+      "size": 9953,
+      "sha256": "c9a5cfd633ce488fa6b1f6cbb63d4b1a15d867ce3ebd11c34b70f8c9616cfe4f"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size": 157,
+      "sha256": "7c113d62d3de59b714ca9975076b7599ac770c1cfba88d45b841db45ff5f186c"
+    },
+    {
+      "path": "index.ts",
+      "size": 206,
+      "sha256": "fe660a115b775dd65d5700bb9b9f67f2d76b8ef1a2d8d379f624aea9bd729357"
+    },
+    {
+      "path": "plugin.yaml",
+      "size": 247,
+      "sha256": "104f28fc54089566a923885e8b197787dc5c6e3d458e1049993ff1f9d00b251c"
+    },
+    {
+      "path": "src/access.mjs",
+      "size": 5595,
+      "sha256": "dc02c139bd5e38001011b17187427f668565aee970fa8083f16c155335b7f261"
+    },
+    {
+      "path": "src/action-options.mjs",
+      "size": 2879,
+      "sha256": "3e78aead50cb51635e50ec39cbd1c37c23dc173912d65b87eff3661cd81144a3"
+    },
+    {
+      "path": "src/archive.mjs",
+      "size": 5432,
+      "sha256": "899c353f0e7e8ae1db5007c59d5e82bb45794d21e1e6e57c28d9044da75f7dac"
+    },
+    {
+      "path": "src/context.mjs",
+      "size": 7816,
+      "sha256": "885a8319c15a4f36a2ee07672eaad8930214d4f7aafebf2be7bd1973cbc6707e"
+    },
+    {
+      "path": "src/frame.mjs",
+      "size": 3125,
+      "sha256": "fdcd891e0b315fb194ae3b1dbdcdee42789e9c3b09097ca4ca64bd64f27667ad"
+    },
+    {
+      "path": "src/legacy-context.mjs",
+      "size": 3063,
+      "sha256": "90e18665d9a579afa64ec2b0576f10a876e2c5ae7087f9af206f9f403194e665"
+    },
+    {
+      "path": "src/model-events.mjs",
+      "size": 1752,
+      "sha256": "36d66cb1bb3e8df58813cbc3c582f6ea3364c9c01210b5803988cb6ee294ad1d"
+    },
+    {
+      "path": "src/payload.mjs",
+      "size": 1322,
+      "sha256": "26fdf6be0d4f95d6ac0ab3cf4e9747bc0e803e0e81423241315662e5b366b7a2"
+    },
+    {
+      "path": "src/plugin.mjs",
+      "size": 9349,
+      "sha256": "e07bf523a201bca26dcaffc4395556f343e87e7d21c54f15761e77afa07f329f"
+    },
+    {
+      "path": "src/seating.mjs",
+      "size": 4290,
+      "sha256": "d7da873642c9a0002a5d86945537a9f626716acafc3da0f7c8bbc947ddb66eda"
+    },
+    {
+      "path": "src/table.mjs",
+      "size": 27049,
+      "sha256": "bc56feb51753c6c58fb23c041a6020104b81dce10dc0195057181d5c5740687d"
+    },
+    {
+      "path": "src/whale.mjs",
+      "size": 21468,
+      "sha256": "fd4b85825ee7b1f304c86dcc6c9ca65f840a976ceb0b46b745a11a79e175bf8c"
+    },
+    {
+      "path": "web/app.js",
+      "size": 36888,
+      "sha256": "c39b9e00df4b81800434537aed8e92b23510623a426d8b6d108597adef835dd1"
+    },
+    {
+      "path": "web/index.html",
+      "size": 5195,
+      "sha256": "62503ec2dad3de71ac647601c6606bced7a3caf7c11b9128e36934ecb47e3660"
+    },
+    {
+      "path": "web/lobby.css",
+      "size": 4923,
+      "sha256": "5fd25b6f4af58485094539d080cea632142fb6da781f8637a2e54bbc66734049"
+    },
+    {
+      "path": "web/lobby.html",
+      "size": 4348,
+      "sha256": "babb09887e06351ac7ed5bb95198a6910d3b4b6bb9a13b8ed8f83a01e1999300"
+    },
+    {
+      "path": "web/lobby.js",
+      "size": 15950,
+      "sha256": "05e20326969dfa27d57802cb5bc6f526c8c14b789ed71ff23a1891a4f463e5cd"
+    },
+    {
+      "path": "web/style.css",
+      "size": 11244,
+      "sha256": "1ffd7d2db85b15a2be9e58a427a5257e7a90ac334da454d2e1f646a3452ad2e4"
+    }
+  ]
+}

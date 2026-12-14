@@ -15,6 +15,7 @@ import { promptText, toolContentMessage, TOOL_CONTENT_LIMITS } from "./tool-cont
 import { channelImageParts, containsAttachedImageBytes, isUnsupportedChannelImage, safeChannelDescription, withPrivateChannelImages } from "./channel-images.ts";
 import type { ChannelImage, ChatMessage, TransientContext, SessionBackgroundInput, SessionBackgroundReceipt } from "./plugin-api.ts";
 import { prepareSessionBackground, isContextHistoryRow } from "./session-background.ts";
+import { SessionContextProviders, contextReference } from "./session-context-provider.ts";
 import { transientContext } from "./session-isolation.ts";
 import { taskReference, type TransientTaskSnapshot } from "./session-task.ts";
 import { timezone, timeContext, timeLabel, messageTime, summaryTime, TIME_GUIDANCE } from "./time.ts";
@@ -45,6 +46,7 @@ function estimatedRequestTokens(messages: ChatMessage[], tools: unknown[], langu
 }
 
 export class Sessions {
+  readonly contextProviders: SessionContextProviders;
   memoryMaintenance = false;
   blockedSessions = new Set<string>();
   modelLimits = new Map<string, { value: number | null; until: number }>();
@@ -61,6 +63,7 @@ export class Sessions {
     this.root = root;
     this.config = config;
     this.services = services;
+    this.contextProviders = new SessionContextProviders(config.plugin_runtime?.callTimeoutMs);
   }
   beginClose() {
     this.controller.abort(Error("会话服务已关闭"));
@@ -672,6 +675,27 @@ export class Sessions {
         throw Error((memoryNotice ? memoryNotice + " " : "") + "当前上下文已达到模型容量，原文已保留。请在使用配置中选择新会话、调整模型容量或启用日记压缩；不会自动删减历史或切换会话。");
       const frame = assemble();
       const messages: any[] = frame.messages;
+      // The history/diary decision is final. A provider cannot displace history,
+      // move clock anchors or add anything to a preview or technical task.
+      let reference: ReturnType<typeof contextReference>;
+      if (!transient && this.contextProviders.size) {
+        const skip = (plugin: string, reason: string) => logger.warn("已跳过插件上下文", { plugin, reason });
+        const values = await this.contextProviders.collect({
+          sessionId: id, personaId: p.id, channel: channelId, text, signal,
+        }, skip);
+        signal.throwIfAborted();
+        reference = contextReference(values, estimateTokens, skip);
+        if (reference) messages.splice(messages.length - 1, 0, reference);
+      }
+      // Late user input, image descriptions and tool results also take precedence.
+      const exceedsBudget = (activeTools: any[]) => {
+        if (requestTokens(messages, activeTools) <= requestBudget) return false;
+        if (!reference) return true;
+        messages.splice(messages.indexOf(reference), 1);
+        reference = undefined;
+        logger.warn("模型上下文余量不足，已移除本轮插件参考资料");
+        return requestTokens(messages, activeTools) > requestBudget;
+      };
       if (route?.messageId) attachPictures(messages[messages.length - 1], route.messageId, route.images);
       // 网页本轮带进来的图：跟渠道图走同一条保护链，模型侧拿图、历史与工具档案只留占位。
       else if (!transient && images?.length)
@@ -734,10 +758,7 @@ export class Sessions {
         if (describePictures) await prepareDescriptions(requestSignal);
         let requestTime = timing();
         frame.refreshTime(requestTime);
-        if (
-          requestTokens(messages, activeTools) >
-          requestBudget
-        ) {
+        if (exceedsBudget(activeTools)) {
           await execution?.write("blocked", { reason: "context_capacity_exceeded", round: turn.round, request_budget: requestBudget });
           throw Error(
             "本轮内容或工具结果超出模型上下文预算，请减少输入或切换更大上下文模型",
@@ -754,7 +775,7 @@ export class Sessions {
           requestSignal.throwIfAborted();
           requestTime = timing();
           frame.refreshTime(requestTime);
-          if (requestTokens(messages, activeTools) > requestBudget) {
+          if (exceedsBudget(activeTools)) {
             await execution?.write("blocked", { reason: "context_capacity_exceeded", round: turn.round, request_budget: requestBudget });
             throw Error("本轮内容或工具结果超出模型上下文预算，请减少输入或切换更大上下文模型");
           }
@@ -771,7 +792,7 @@ export class Sessions {
               onReasoning: (text: string, replace?: boolean) => route.onReasoning!(text, round + 1, replace),
             }),
             ...(channelPictures.length && { privateChannelImages: true }),
-            ...(task && { privateTaskData: true }),
+            ...((task || reference) && { privateTaskData: true }),
           }, this.services.toolOrder);
           frame.markSent(requestTime);
         } catch (error) {

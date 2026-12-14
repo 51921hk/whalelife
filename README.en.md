@@ -6,7 +6,7 @@
 
 WhaleLife is a self-hosted AI companion framework. Talk to it on QQ or in the web console. Plugins let it browse the web, explore Bilibili, use a computer, or join you for a board game. The core manages its persona, sessions, and memory, so those channels and capabilities can serve **the same companion**.
 
-[Get started](#get-started) · [Explore plugins](#add-new-capabilities) · [Build a game](#build-a-community-game) · [Documentation](#documentation-and-contributing) · [Report an issue](https://github.com/iinukami/whalelife/issues)
+[Get started](#get-started) · [Official plugins](market/README.md#官方插件) · [Community plugins](market/README.md#社区插件) · [Build a game](#build-a-community-game) · [Documentation](#documentation-and-contributing) · [Report an issue](https://github.com/iinukami/whalelife/issues)
 
 ## A different place to chat. The same companion.
 
