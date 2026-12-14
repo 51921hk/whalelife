@@ -9,6 +9,48 @@
       "requiredPlugins": [],
       "verifiedReleases": [
         {
+          "version": "0.28.0",
+          "hostRange": "0.1.3",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "83aca6c2205b3117155a64f1d38e03f3964c7b69",
+          "delivery": "github-release",
+          "verification": "market/official-builds.md",
+          "bundledPluginIds": [
+            "qq/gallery"
+          ],
+          "conditionalBundledPluginIds": [
+            "qq/gallery"
+          ],
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-qq/releases/download/v0.28.0/qq-0.28.0-win32-x64.wlpkg.gz",
+          "sha256": "9fcf556bff491a189166127dda477984ce39cee0a975704b7068f61c21dd4c2c",
+          "fileCount": 2925,
+          "sizeBytes": 235684467,
+          "inventorySha256": "5a749261946548c2ec6385d921bbd822b29ea59940ec0013acf0be315f933ae5"
+        },
+        {
+          "version": "0.28.0",
+          "hostRange": "0.1.3",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "83aca6c2205b3117155a64f1d38e03f3964c7b69",
+          "delivery": "inventory",
+          "verification": "market/official-builds.md",
+          "bundledPluginIds": [
+            "qq/gallery"
+          ],
+          "conditionalBundledPluginIds": [
+            "qq/gallery"
+          ],
+          "sha256": "5a749261946548c2ec6385d921bbd822b29ea59940ec0013acf0be315f933ae5",
+          "fileCount": 2925,
+          "sizeBytes": 440927,
+          "recognitionOnly": true,
+          "inventoryPath": "market/inventories/5a749261946548c2ec6385d921bbd822b29ea59940ec0013acf0be315f933ae5.json"
+        },
+        {
           "version": "0.27.1",
           "hostRange": "0.1.3",
           "platform": "win32",
@@ -1083,6 +1125,51 @@
       "parentId": null,
       "requiredPlugins": [],
       "verifiedReleases": [
+        {
+          "version": "0.1.15",
+          "hostRange": "0.1.8",
+          "platform": "win32",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "eabc5194b51db63c0f695840deb1964d40ae6c10",
+          "delivery": "github-release",
+          "verification": "market/official-builds.md",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-games/releases/download/v0.1.15/games-0.1.15-win32-x64.wlpkg.gz",
+          "sha256": "843bb5ba23d7b3fd0f5f9b92c4bbebdae9bb14eeff3e8671fe3156c8858ec12f",
+          "fileCount": 27,
+          "sizeBytes": 81864,
+          "inventorySha256": "41483a75c6960a629be605421d6f514c05da98f2d898506bff043207db071b11"
+        },
+        {
+          "version": "0.1.15",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "dependencies": {},
+          "sourceCommit": "eabc5194b51db63c0f695840deb1964d40ae6c10",
+          "delivery": "github-release",
+          "verification": "Linux x64 / Node.js 24.24.0 / WhaleLife 0.1.19 与 0.1.21，隔离商店安装、加载、访问和重启，复用已校验的纯 JS 发行包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-games/releases/download/v0.1.15/games-0.1.15-win32-x64.wlpkg.gz",
+          "sha256": "843bb5ba23d7b3fd0f5f9b92c4bbebdae9bb14eeff3e8671fe3156c8858ec12f",
+          "fileCount": 27,
+          "sizeBytes": 81864,
+          "inventorySha256": "41483a75c6960a629be605421d6f514c05da98f2d898506bff043207db071b11"
+        },
+        {
+          "version": "0.1.15",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "dependencies": {},
+          "sourceCommit": "eabc5194b51db63c0f695840deb1964d40ae6c10",
+          "delivery": "github-release",
+          "verification": "Linux arm64 / Node.js 24.24.0 / WhaleLife 0.1.19 与 0.1.21，隔离商店安装、加载、访问和重启，复用已校验的纯 JS 发行包。",
+          "assetUrl": "https://github.com/iinukami/whalelife-plugin-games/releases/download/v0.1.15/games-0.1.15-win32-x64.wlpkg.gz",
+          "sha256": "843bb5ba23d7b3fd0f5f9b92c4bbebdae9bb14eeff3e8671fe3156c8858ec12f",
+          "fileCount": 27,
+          "sizeBytes": 81864,
+          "inventorySha256": "41483a75c6960a629be605421d6f514c05da98f2d898506bff043207db071b11"
+        },
         {
           "version": "0.1.14",
           "hostRange": "0.1.8",

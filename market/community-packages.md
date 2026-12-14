@@ -92,4 +92,6 @@ node market/tools/review-community-icon.mjs sample "$url"
 
 QQ 群聊 v0.6.10 已分别用官方 QQ v0.24.0 和 v0.25.0 验证群聊接口 `groupApiVersion: "1.0.0"`，所以保留 `dependencies.qq` 为 `"0.24.0"`，并登记 `parentCompatibility: "minimum"`。WhaleLife v0.1.3 的商店仍按原来的精确版本匹配。
 
+三张旧牌通过游戏平台第一版公开桌游适配接口 `registerGame` 注册。0.8.0、0.12.10 和 0.13.3 的同一份发行包分别在游戏平台 0.1.14 和 0.1.15 上通过 Windows x64 安装与对局恢复验证。已登记的 0.12.10 和 0.13.3 Linux x64、ARM64 发行包另经安装、加载和重启验证。上述记录使用 `parentCompatibility: "minimum"`，保留 `dependencies.games` 为 `"0.1.14"`。
+
 每个新版附件都独立审核。即使只修打包内容，也要提高版本号并发布新的 Release。已登记附件如被替换，大小或摘要不匹配会中止安装。新附件审核通过前，商店继续提供先前已审核且兼容的版本。
