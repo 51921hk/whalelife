@@ -208,15 +208,17 @@ test("isolated model tool calls and nested tool calls cannot widen the allowed t
   const searches = t.mock.method(f.app.memoryEngine, "search", () => { throw Error("unexpected historical read"); });
   f.model(request => request.messages.some((message: any) => message.role === "tool") ? reply()
     : reply("", [call("outside_read"), call("recall_memory", { query: "风铃召回标记" }),
-      call("inspect_execution"), call("task_nested", { target: "outside_read" })]));
+      call("inspect_execution"), call("remember_fact", { text: "禁止写入" }),
+      call("task_nested", { target: "outside_read" })]));
   await f.api().transient({ text: task, context: scope(["task_nested"]) });
   assert.equal(f.requests.length, 2);
   assert.deepEqual(names(f.requests[0]), ["task_nested"]);
+  assert.deepEqual(names(f.requests[1]), ["task_nested"], "a denied write must preserve the exact plugin allowlist");
   assert.deepEqual((await f.api().calls()).map((item: any) => item.name), ["task_nested"]);
   const results = f.requests[1].messages.filter((message: any) => message.role === "tool").map((message: any) => JSON.parse(message.content));
-  assert.equal(results.length, 4);
-  assert.ok(results.slice(0, 3).every((result: any) => result.ok === false));
-  assert.equal(results[3].result.ok, false, "forwarding the original ToolSession must retain the restriction");
+  assert.equal(results.length, 5);
+  assert.ok(results.slice(0, 4).every((result: any) => result.ok === false));
+  assert.equal(results[4].result.ok, false, "forwarding the original ToolSession must retain the restriction");
   assert.equal(searches.mock.callCount(), 0);
   assert.ok(!serialized(f.requests[1]).includes(outside.history));
   const final = (await f.app.memory.readSession(f.id)).at(-1);

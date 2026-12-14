@@ -86,6 +86,51 @@ async function fixture(t: TestContext) {
 }
 const call = (name: string, args: any = {}, id = name) => ({ id, name, arguments: JSON.stringify(args) });
 
+test("a rejected fact write leaves plugin tools available to finish a transient run", async t => {
+  const f = await fixture(t);
+  const names = (request: any) => request.tools.map((tool: any) => tool.function.name);
+  let round = 0;
+  f.model(request => {
+    switch (++round) {
+      case 1:
+        return { text: "", toolCalls: [call("temporary_read"), call("remember_fact", { text: foreign })] };
+      case 2:
+        assert.deepEqual(names(request), names(f.requests[0]).filter((name: string) =>
+          name !== "remember_fact" && name !== "edit_facts"));
+        assert.ok(names(request).includes("ordinary_echo"));
+        assert.equal(JSON.parse(request.messages.at(-1).content).ok, false);
+        // A stale call must not prevent the plugin from confirming the result.
+        return { text: "", toolCalls: [call("edit_facts", { text: foreign }, foreign), call("ordinary_echo", { text: "done" })] };
+      case 3: {
+        assert.deepEqual(names(request), names(f.requests[1]));
+        const [blocked, finish] = request.messages.slice(-2);
+        assert.equal(blocked.tool_call_id, foreign);
+        assert.equal(JSON.parse(blocked.content).executed, false);
+        assert.equal(finish.tool_call_id, "ordinary_echo");
+        assert.deepEqual(JSON.parse(finish.content), { ok: true, result: { text: "done" } });
+        return { text: "完成", toolCalls: [] };
+      }
+      default: throw Error("unexpected retry");
+    }
+  });
+  assert.equal((await f.api().transient({ text: "检查资料并确认结果" })).text, "完成");
+  await f.app.runtime.events.drain();
+  assert.equal(f.events.filter(e => e.name === "temporary_read").length, 1);
+  assert.equal(f.events.filter(e => e.name === "ordinary_echo").length, 1);
+  assert.equal((await f.app.memoryEngine.localFacts(f.id)).text, "");
+  await f.clean();
+
+  let nextRound = 0;
+  f.model(request => {
+    assert.deepEqual(names(request), names(f.requests[0]));
+    return ++nextRound === 1
+      ? { text: "", toolCalls: [call("remember_fact", { text: "喜欢蓝色" })] }
+      : { text: "已记录", toolCalls: [] };
+  });
+  await f.api().run({ text: "记住我喜欢蓝色" });
+  assert.equal((await f.app.memoryEngine.localFacts(f.id)).text, "喜欢蓝色");
+});
+
 test("isolated transient tools expose content only to this round; receipts, usage and old user history survive", async t => {
   const f = await fixture(t);
   assert.equal(await f.api().supported(), true);

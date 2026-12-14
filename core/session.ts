@@ -41,6 +41,7 @@ import {
 } from "./session-context.ts";
 /** 本轮图片总量上下限：超过 soft 降 detail，超过 total 直接拒。 */
 const IMAGE_LIMITS = Object.freeze({ softBytes: 8 * 1024 * 1024, totalBytes: 16 * 1024 * 1024 });
+const FACT_WRITE_TOOLS = new Set(["remember_fact", "edit_facts"]);
 function estimatedRequestTokens(messages: ChatMessage[], tools: unknown[], language?: "zh") {
   return estimateTokens(promptText(reasoningLanguageMessages(messages, language)) + JSON.stringify(tools));
 }
@@ -714,7 +715,7 @@ export class Sessions {
       let literalExample = requestsProtocolExample(text);
       const offeredNames = new Set<string>(toolList.map((item: any) => item.function.name));
       let measured: any = null;
-      let memoryWriteRejected = false;
+      let toolsAfterWriteRejection: any[] | undefined;
       const executedToolIds = new Set<string>();
       const mediaSignals: AbortSignal[] = [];
       let mediaImages = 0, mediaBytes = 0;
@@ -750,7 +751,7 @@ export class Sessions {
       // Completion is the model's decision; cancellation, permissions and context capacity still apply.
       for (let round = 0; ; round++) {
         turn.round = round + 1;
-        const activeTools = memoryWriteRejected ? [] : toolList;
+        const activeTools = toolsAfterWriteRejection ?? toolList;
         while (input?.hasPending()) await consumeInput();
         signal.throwIfAborted();
         const requestSignal = mediaSignals.length ? AbortSignal.any([signal, ...mediaSignals]) : signal;
@@ -878,13 +879,18 @@ export class Sessions {
           const toolOrigin = tools.entries?.get(call.name)?.origin;
           let result;
           superseded ||= input?.hasPending() ?? false;
-          if (superseded) {
-            result = { ok: false, executed: false, reason: "user_input_appended",
-              result: "未执行：用户补充了消息，请结合补充内容重新判断是否仍需调用此工具。" };
+          const factWrite = FACT_WRITE_TOOLS.has(call.name);
+          // Also guard calls already in this batch or returned despite the narrower tool list.
+          if (superseded || (toolsAfterWriteRejection && factWrite)) {
+            result = superseded
+              ? { ok: false, executed: false, reason: "user_input_appended",
+                  result: "未执行：用户补充了消息，请结合补充内容重新判断是否仍需调用此工具。" }
+              : { ok: false, executed: false, reason: "fact_write_rejected",
+                  result: "未执行：本轮独立事实写入已被拒绝，请勿重试写入。" };
             diagnostics?.event("tool.end", { tool_call_id: call.id, name: call.name, arguments: call.arguments,
               status: "skipped", result });
-            await execution?.write("tool_skipped", { round: turn.round, tool_call_id: call.id,
-              tool: turn.transient && !toolOrigin ? "[未注册工具]" : call.name, reason: "user_input_appended" });
+            await execution?.write("tool_skipped", { round: turn.round, ...(!turn.transient && { tool_call_id: call.id }),
+              tool: turn.transient && !toolOrigin ? "[未注册工具]" : call.name, reason: result.reason });
           } else try {
             if (allowed && (!offeredNames.has(call.name) || !allowed.has(call.name) || tools.entries?.get(call.name) !== allowed.get(call.name)))
               throw Error("工具不在本次隔离任务允许的范围内，或已被停用/重载");
@@ -907,8 +913,11 @@ export class Sessions {
               tool: turn.transient && !toolOrigin ? "[未注册工具]" : call.name, error: result.result,
               ...(turn.transient ? {} : { arguments: call.arguments }) });
           }
-          if (!superseded && !result.ok && ["remember_fact", "edit_facts"].includes(call.name))
-            memoryWriteRejected = true;
+          if (!superseded && !result.ok && factWrite && !toolsAfterWriteRejection) {
+            // Keep the original scoped tools, including any plugin's completion action.
+            toolsAfterWriteRejection = toolList.filter((item: any) => !FACT_WRITE_TOOLS.has(item.function.name));
+            for (const name of FACT_WRITE_TOOLS) offeredNames.delete(name);
+          }
           const media = tools.multimodal?.(result);
           const storedResult = tools.stored?.(result) ?? (turn.transient ? { ok: result.ok, result: null, transient: true } : result);
           if (channelPictures.length && (echoesPictures(JSON.stringify(storedResult)) ||

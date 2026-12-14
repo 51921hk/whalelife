@@ -65,7 +65,7 @@ async function fixture(t: TestContext) {
   return { root, config, memory, memoryEngine, tools, services, sessions };
 }
 
-test("a rejected fact write disables further tools for this reply instead of repeatedly spending tokens", async (t) => {
+test("an over-limit fact write disables only fact writes for this reply", async (t) => {
   const f = await fixture(t);
   let calls = 0;
   f.services.llm.chat = async (request: any) => {
@@ -79,11 +79,19 @@ test("a rejected fact write disables further tools for this reply instead of rep
             name: "edit_facts",
             arguments: JSON.stringify({ text: "字".repeat(101) }),
           },
+          {
+            id: "same-batch",
+            name: "remember_fact",
+            arguments: JSON.stringify({ text: "不应写入" }),
+          },
         ],
         usage: { prompt_tokens: 100, completion_tokens: 100 },
       };
-    assert.deepEqual(request.tools, []);
+    assert.deepEqual(request.tools.map((tool: any) => tool.function.name), ["recall_memory"]);
     assert.match(JSON.stringify(request.messages), /不能超过100/);
+    const skipped = request.messages.at(-1);
+    assert.equal(skipped.tool_call_id, "same-batch");
+    assert.equal(JSON.parse(skipped.content).executed, false);
     return {
       text: "超过100字符，原内容未改动。",
       toolCalls: [],
