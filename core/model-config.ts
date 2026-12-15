@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Logger } from "./logger.ts";
 import { proxyURL, timeoutSeconds, withModelResponse } from "./model-http.ts";
 import { normalizeProxyURL } from "./network-proxy.ts";
+import { normalizeDownloadSettings, type DownloadSettings } from "./download-sources.ts";
 import type { ModelConnection } from "./model-connection.ts";
 import type { ModelPreset } from "./plugin-api.ts";
 import { modelContextMetadata } from "./model-context.ts";
@@ -694,33 +695,46 @@ export class ModelConfig {
     this.queue = task.catch(() => {});
     return task;
   }
-  /** 网络代理设置：界面配置优先，未开启时由 network-proxy 回落到环境变量。 */
+  /** 下载源独立于出网代理，关闭代理时仍可使用镜像。 */
   networkSettings() {
     const raw = readFileSync(this.file, "utf8");
     const disk = parseConfig(raw);
     const network = disk.network ?? {};
+    let downloads: Required<DownloadSettings>;
+    try { downloads = normalizeDownloadSettings(network); }
+    catch {
+      // 与启动时一致。手改的无效地址可能含凭据，不能回传给浏览器。
+      downloads = { download_mode: "github", mirror_url: "" };
+    }
     return {
       revision: hash(raw),
       settings: {
+        ...downloads,
         enabled: network.enabled === true,
         url: typeof network.url === "string" ? network.url : "",
         no_proxy: typeof network.no_proxy === "string" ? network.no_proxy : "",
       },
     };
   }
-  setNetworkSettings(revision: string, settings: { enabled: boolean; url: string; no_proxy: string }) {
+  setNetworkSettings(revision: string, settings: DownloadSettings & { enabled?: boolean; url?: string; no_proxy?: string }) {
     const task = this.queue.then(async () => {
       const raw = await readFile(this.file, "utf8");
       if (!revision || hash(raw) !== revision)
-        throw new ModelConfigError("网络代理设置已变化，请刷新后重新编辑", 409);
-      const url = normalizeProxyURL(settings.url);
-      if (settings.enabled && !url)
-        throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
+        throw new ModelConfigError("网络设置已变化，请刷新后重新编辑", 409);
       const disk = parseConfig(raw);
-      if (settings.enabled || url || settings.no_proxy)
-        disk.network = { enabled: settings.enabled === true, url, no_proxy: settings.no_proxy };
+      const next = { ...disk.network, ...settings };
+      const enabled = next.enabled === true;
+      const url = normalizeProxyURL(next.url);
+      const no_proxy = typeof next.no_proxy === "string" ? next.no_proxy : "";
+      if (enabled && !url)
+        throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
+      const downloads = normalizeDownloadSettings(next);
+      const known = { enabled, url, no_proxy, ...downloads };
+      if (enabled || url || no_proxy || downloads.download_mode !== "auto" || downloads.mirror_url ||
+          Object.keys(disk.network ?? {}).some(key => !Object.hasOwn(known, key)))
+        disk.network = { ...disk.network, ...known };
       else delete disk.network;
-      await this.persist(disk, revision, "网络代理设置已保存");
+      await this.persist(disk, revision, "网络设置已保存");
       this.config.network = disk.network;
       return this.networkSettings();
     });

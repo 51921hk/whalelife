@@ -2,13 +2,19 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-// 控制台「网络代理」设置：默认关闭；开启后主干所有出网请求统一走代理。
+// 下载源与出网代理可分别使用。只把公开的下载路径交给镜像。
 // 整张卡片默认折叠，点标题栏即可展开，避免设置页出现多余的按钮行。
 import { api, escapeHTML as e } from "./api.js";
 
 const endpoint = "/api/network";
 const testEndpoint = "/api/network/test";
 const panelSelector = "[data-network-proxy]";
+const sources = [
+  ["auto", "自动 · GitHub 失败时使用公共加速"],
+  ["github", "仅 GitHub"],
+  ["mirror", "公共加速优先 · 失败时使用 GitHub"],
+  ["custom", "自定义镜像优先 · 失败时使用 GitHub"],
+];
 
 export function networkSettingsContent(app) {
   const ui = app.networkSettings;
@@ -17,15 +23,30 @@ export function networkSettingsContent(app) {
     <div class="pref-description">${e(ui.error)} <button type="button" class="btn link small" data-proxy-retry>重试</button></div></div></div>`;
   if (!ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-description">读取中…</div></div></div>`;
   const data = ui.data;
-  const settings = data.settings ?? { enabled: false, url: "", no_proxy: "" };
+  const settings = ui.draft ?? data.settings ?? {};
+  const mode = settings.download_mode ?? "auto";
   const busy = ui.saving || ui.testing;
   const result = ui.result
     ? (ui.result.ok
         ? `连接正常：${e(ui.result.url)} 返回 HTTP ${ui.result.status}，用时 ${ui.result.ms} ms（${ui.result.mode === "proxy" ? "经代理" : "直连"}）`
         : `连接失败：${e(ui.result.error || "未知错误")}，用时 ${ui.result.ms} ms（${ui.result.mode === "proxy" ? "经代理" : "直连"}）`)
     : "";
-  return `<div class="pref-row"><div class="pref-info">
-      <small class="pref-description" id="network-proxy-help">开启后，检查更新、插件商店与插件下载都经代理出网。</small></div>
+  return `<div class="pref-detail pref-editor">
+    <label class="pref-title" for="network-download-mode">本体和插件下载源</label>
+    <select id="network-download-mode" aria-describedby="network-download-help" ${busy ? "disabled" : ""}>
+      ${sources.map(([key, label]) => `<option value="${key}"${mode === key ? " selected" : ""}>${label}</option>`).join("")}
+    </select>
+    <label class="pref-label" for="network-mirror-url" data-mirror-field ${mode === "custom" ? "" : "hidden"}>镜像地址</label>
+    <input class="pref-input" id="network-mirror-url" type="url" spellcheck="false" autocomplete="off" maxlength="512"
+      placeholder="https://mirror.example.com" aria-describedby="network-mirror-help" value="${e(settings.mirror_url)}"
+      data-mirror-field ${mode === "custom" ? "" : "hidden"} ${busy ? "disabled" : ""}>
+    <small class="pref-description" id="network-mirror-help" data-mirror-field ${mode === "custom" ? "" : "hidden"}>
+      填写 HTTPS 基础地址可保留原路径。若服务要求拼接完整下载链接，请在地址末尾加上 /{url}。</small>
+    <small class="pref-description" id="network-download-help">公共加速（gh-proxy.org）或自定义镜像只接收公开下载路径。下载后仍会按 GitHub 的记录做摘要校验，模型请求和凭据不会发给镜像。</small>
+  </div>
+  <div class="pref-row"><div class="pref-info">
+      <label class="pref-title" for="network-proxy-enabled">使用出网代理</label>
+      <small class="pref-description" id="network-proxy-help">可选。开启后，检查更新、商店下载和未单独指定代理的模型请求会经代理出网。${data.effective?.source === "env" ? "当前使用系统环境变量中的代理。" : ""}</small></div>
     <div class="pref-action"><input class="pref-toggle" id="network-proxy-enabled" type="checkbox" role="switch" aria-label="出网代理" aria-describedby="network-proxy-help"
       ${settings.enabled ? "checked" : ""} ${busy ? "disabled" : ""}></div></div>
   <div class="pref-detail pref-editor">
@@ -35,9 +56,11 @@ export function networkSettingsContent(app) {
     <label class="pref-label" for="network-proxy-no-proxy">不走代理的地址</label>
     <input class="pref-input" id="network-proxy-no-proxy" type="text" spellcheck="false" autocomplete="off"
       placeholder="127.0.0.1,localhost" value="${e(settings.no_proxy)}" ${busy ? "disabled" : ""}>
+  </div>
+  <div class="pref-detail">
     <div class="pref-inline-actions">
-      <button type="button" class="btn small primary" data-proxy-save ${busy ? "disabled" : ""}>保存</button>
-      <button type="button" class="btn small" data-proxy-test ${busy ? "disabled" : ""}>测试连接 github.com</button>
+      <button type="button" class="btn small primary" data-proxy-save ${busy ? "disabled" : ""}>保存网络设置</button>
+      <button type="button" class="btn small" data-proxy-test title="使用已保存的代理设置连接 github.com" ${busy ? "disabled" : ""}>测试 GitHub 连接</button>
     </div>
     ${result ? `<div class="pref-description" data-proxy-result>${result}</div>` : ""}
     ${ui.error && ui.data ? `<div class="pref-description" data-proxy-error>${e(ui.error)}</div>` : ""}
@@ -67,6 +90,7 @@ async function load(app) {
   ui.reading = true;
   try {
     ui.data = await api(endpoint);
+    delete ui.draft;
     ui.error = "";
   } catch (error) {
     if (error.status === 401) return app.requireLogin();
@@ -89,20 +113,32 @@ function bind(app) {
   const panel = app.content.querySelector(panelSelector);
   if (!panel) return;
   const ui = app.networkSettings;
+  const mode = panel.querySelector("#network-download-mode");
+  mode?.addEventListener("change", () => {
+    for (const field of panel.querySelectorAll("[data-mirror-field]")) field.hidden = mode.value !== "custom";
+  });
+  const readDraft = () => ({
+    enabled: panel.querySelector("#network-proxy-enabled").checked,
+    url: panel.querySelector("#network-proxy-url").value.trim(),
+    no_proxy: panel.querySelector("#network-proxy-no-proxy").value.trim(),
+    download_mode: mode.value,
+    mirror_url: panel.querySelector("#network-mirror-url").value.trim(),
+  });
   panel.querySelector("[data-proxy-retry]")?.addEventListener("click", () => load(app));
   panel.querySelector("[data-proxy-save]")?.addEventListener("click", async () => {
     if (ui.saving) return;
-    const enabled = panel.querySelector("#network-proxy-enabled")?.checked === true;
-    const url = panel.querySelector("#network-proxy-url")?.value?.trim() ?? "";
-    const noProxy = panel.querySelector("#network-proxy-no-proxy")?.value?.trim() ?? "";
+    const draft = readDraft();
+    ui.draft = draft;
     ui.saving = true;
     ui.result = undefined;
     paint(app);
     try {
-      const saved = await api(endpoint, { revision: ui.data.revision, enabled, url, no_proxy: noProxy });
+      const saved = await api(endpoint, { revision: ui.data.revision, ...draft,
+        mirror_url: draft.download_mode === "custom" ? draft.mirror_url : undefined });
       ui.data = saved;
+      delete ui.draft;
       ui.error = "";
-      app.toast("网络代理设置已保存");
+      app.toast("网络设置已保存");
     } catch (error) {
       ui.error = error.message;
     } finally {
@@ -112,6 +148,7 @@ function bind(app) {
   });
   panel.querySelector("[data-proxy-test]")?.addEventListener("click", async () => {
     if (ui.testing) return;
+    ui.draft = readDraft();
     ui.testing = true;
     ui.result = undefined;
     paint(app);

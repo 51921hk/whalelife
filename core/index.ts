@@ -31,6 +31,7 @@ import { migrateStockLauncher } from "./host-launcher-migration.ts";
 import { consoleBrowserUrl, openConsoleBrowser } from "./console-browser.ts";
 import { watchConsoleStartup } from "./console-startup.ts";
 import { configureNetworkProxy, summary as networkProxySummary } from "./network-proxy.ts";
+import { configureDownloadSources } from "./download-sources.ts";
 
 // Only a gated trial can persist the launcher, after all previously running plugins pass.
 class TrialRuntime extends Runtime {
@@ -87,6 +88,11 @@ async function initialize(
   logger.info("出网代理", proxy.enabled
     ? { enabled: true, source: proxy.source, url: proxy.url, no_proxy: proxy.noProxy }
     : { enabled: false });
+  try { configureDownloadSources(config.network ?? {}); }
+  catch {
+    configureDownloadSources({ download_mode: "github" });
+    logger.warn("下载源设置无效，已暂时仅使用 GitHub，请在概览页检查网络设置");
+  }
   const diagnostics = new Diagnostics(root, { ...config.diagnostics,
     excluded_directories: [resolve(root, config.memory.root), resolve(root, "logs")],
   }, logger, () => config.providers.map((p: any) => p.api_key).filter(Boolean));

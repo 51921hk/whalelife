@@ -3,12 +3,16 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
+import { join } from "node:path";
 import { test } from "node:test";
 import { temporaryDirectory } from "./temporary-directory.ts";
+import { boot } from "../core/index.ts";
 import { Logger } from "../core/logger.ts";
 import { startWeb } from "../core/web.ts";
-import { configureNetworkProxy } from "../core/network-proxy.ts";
+import { configureNetworkProxy, dispatcherFor } from "../core/network-proxy.ts";
+import { configureDownloadSources, downloadCandidates } from "../core/download-sources.ts";
 
 function rawGet(port: number, path: string, cookie: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -96,7 +100,7 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     // 带认证信息的地址可以保存，但生效摘要与测试结果都不回显凭据。
     const credentialed = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:fake-pass@127.0.0.1:9", no_proxy: "" });
     assert.equal(credentialed.status, 200);
-    assert.doesNotMatch(JSON.stringify(credentialed.value.effective), /fake-user|fake-pass/);
+    assert.doesNotMatch(JSON.stringify(credentialed.value), /fake-user|fake-pass/);
     assert.equal(credentialed.value.effective.url, "http://***@127.0.0.1:9");
     const testedCredentialed = await json("/api/network/test", {});
     assert.doesNotMatch(JSON.stringify(testedCredentialed.value), /fake-user|fake-pass/);
@@ -118,7 +122,88 @@ test("the console toggles the outbound proxy, tests the connection and relays th
   } finally {
     await app.close();
     configureNetworkProxy(undefined, {});
+    configureDownloadSources({ download_mode: "github" });
   }
+});
+
+test("下载源独立保存并即时生效，兼容旧代理设置，错误或过期提交不改动当前配置", async t => {
+  const root = await temporaryDirectory("whale-download-settings-");
+  const file = join(root, "config/config.json");
+  const release = new URL("https://github.com/author/sample/releases/download/v1.0.0/sample.wlpkg.gz");
+  const candidates = () => downloadCandidates(release).map(url => url.href);
+  const proxy = "http://fake-user:fake-pass@127.0.0.1:9";
+  let app: any;
+  t.after(async () => {
+    await app?.close();
+    configureNetworkProxy(undefined, {});
+    configureDownloadSources({ download_mode: "github" });
+  });
+  await mkdir(join(root, "config"));
+  await writeFile(file, JSON.stringify({
+    web: { host: "127.0.0.1", port: 0, open_browser_on_start: false }, log: { level: "error" },
+    providers: [{ id: "test", base_url: "https://unused.invalid/v1", api_key: "" }],
+    models: [{ id: "chat", name: "Test", provider: "test", model: "test", type: "chat", enabled: true, context_window: 32000 }],
+    model_bindings: { chat: "chat" }, memory: { root: "memory" },
+    personas: { test: { name: "Test", file: "memory/test.md", permission: "off" } },
+    channels: { web: { persona: "test", permission: "off" } },
+    network: { enabled: false, url: proxy, no_proxy: ".example.net", other: "kept" },
+  }));
+  app = await boot(root);
+  const base = "http://127.0.0.1:" + app.web.server.address().port;
+  const login = await fetch(base + "/api/login", { method: "POST", body: "{}" });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0];
+  const network = async (body?: unknown, status = 200) => {
+    const response = await fetch(base + "/api/network", {
+      method: body ? "POST" : "GET", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status);
+    assert.doesNotMatch(JSON.stringify(result), /fake-user|fake-pass/);
+    return result;
+  };
+  const first = await network();
+  assert.equal(first.settings.download_mode, "auto");
+  assert.equal(first.settings.enabled, false);
+  assert.equal(first.settings.url, "http://***@127.0.0.1:9");
+  assert.equal(candidates()[0], release.href);
+  assert.equal(candidates().length, 2);
+
+  const mode = await network({ revision: first.revision, download_mode: "mirror" });
+  assert.equal(mode.settings.enabled, false);
+  assert.equal(candidates()[1], release.href);
+  const enabled = await network({ revision: mode.revision, enabled: true, url: first.settings.url, no_proxy: ".example.net" });
+  assert.equal(enabled.settings.download_mode, "mirror");
+  const dispatcher = dispatcherFor(release);
+  assert.ok(dispatcher);
+  const custom = await network({ revision: enabled.revision, download_mode: "custom", mirror_url: "https://mirror.example.com/{url}" });
+  assert.equal(dispatcherFor(release), dispatcher);
+  assert.deepEqual(candidates(), ["https://mirror.example.com/" + release.href, release.href]);
+  const stored = JSON.parse(await readFile(file, "utf8")).network;
+  assert.deepEqual(stored, { enabled: true, url: proxy, no_proxy: ".example.net", other: "kept",
+    download_mode: "custom", mirror_url: "https://mirror.example.com/{url}" });
+  await network({ revision: first.revision, download_mode: "auto" }, 409);
+  for (const input of [{ download_mode: "unknown" }, { mirror_url: "" }, { mirror_url: "http://mirror.example.com" },
+    { mirror_url: "https://fake-user:fake-pass@mirror.example.com" }])
+    await network({ revision: custom.revision, enabled: false, ...input }, 400);
+  assert.equal((await network()).revision, custom.revision);
+  assert.equal(dispatcherFor(release), dispatcher);
+  assert.equal(candidates()[0], "https://mirror.example.com/" + release.href);
+  const github = await network({ revision: custom.revision, download_mode: "github" });
+  assert.deepEqual(candidates(), [release.href]);
+  assert.equal(github.settings.mirror_url, stored.mirror_url);
+  await network({ revision: github.revision, download_mode: "custom", mirror_url: "https://mirror.example.com/files/" });
+  await app.close();
+  configureDownloadSources({ download_mode: "auto" });
+  app = await boot(root);
+  assert.deepEqual(candidates(), ["https://mirror.example.com/files" + release.pathname, release.href]);
+  await app.close();
+  const disk = JSON.parse(await readFile(file, "utf8"));
+  disk.network.mirror_url = "https://fake-user:fake-pass@mirror.example.com";
+  await writeFile(file, JSON.stringify(disk));
+  app = await boot(root);
+  assert.deepEqual(candidates(), [release.href]);
+  assert.equal(app.modelConfig.networkSettings().settings.mirror_url, "");
 });
 
 test("the settings panel renders the proxy switch, address fields and a connection test", async () => {
@@ -144,6 +229,18 @@ test("the settings panel renders the proxy switch, address fields and a connecti
   assert.match(html, /id="network-proxy-enabled"[^>]*checked/);
   assert.match(html, /id="network-proxy-url"[^>]*value="http:\/\/127\.0\.0\.1:7890"/);
   assert.match(html, /id="network-proxy-no-proxy"/);
+  assert.match(html, /<option value="auto" selected/);
+  assert.match(html, /<option value="github"/);
+  assert.match(html, /<option value="mirror"/);
+  assert.match(html, /id="network-mirror-url"[^>]*hidden/);
+  const custom = mod.networkSettingsContent({ networkSettings: {
+    expanded: true, data: { settings: { enabled: false, download_mode: "custom", mirror_url: "https://mirror.example.com/{url}" } },
+  } });
+  assert.match(custom, /<option value="custom" selected/);
+  assert.doesNotMatch(custom, /id="network-download-mode"[^>]*disabled/);
+  assert.match(custom, /id="network-mirror-url"[^>]*value="https:\/\/mirror.example.com\/\{url\}"/);
+  assert.doesNotMatch(custom, /id="network-mirror-url"[^>]*(?:hidden|disabled)/);
+  assert.match(custom, /公开下载路径.*摘要校验.*模型请求和凭据/);
   assert.match(html, /data-proxy-save/);
   assert.match(html, /data-proxy-test/);
   // 展开态只保留操作说明，不再显示「当前：环境变量：…」这类状态文本。

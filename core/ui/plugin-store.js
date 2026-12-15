@@ -16,7 +16,7 @@ const views = { all: "全部", official: "官方", community: "社区" };
 
 async function readCatalog(url) {
   // 同源 /api/market-catalog 需要登录 Cookie；内置 /market/catalog.json 不需要。
-  const response = await fetch(url, { credentials: url === publishedURL ? "same-origin" : "omit", referrerPolicy: "no-referrer", redirect: "error", signal: AbortSignal.timeout(5000) });
+  const response = await fetch(url, { credentials: url === publishedURL ? "same-origin" : "omit", referrerPolicy: "no-referrer", redirect: "error", signal: AbortSignal.timeout(url === publishedURL ? 9_000 : 5_000) });
   if (!response.ok) throw Error("获取插件目录失败");
   const catalog = await response.json();
   if (!globalThis.isWhaleLifeCatalog(catalog)) throw Error("插件目录格式有误");

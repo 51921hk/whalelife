@@ -24,9 +24,9 @@ import { officialUpdateEntries, readOfficialUpdateEntries } from "./official-upd
 import { HostUpdates } from "./host-updates.ts";
 import { CacheDiagnostics } from "./cache-diagnostics.ts";
 import { ConsoleAccess } from "./console-access.ts";
-import { configureNetworkProxy, networkFetch, summary as networkProxySummary, testProxyConnection, validateNetworkProxy } from "./network-proxy.ts";
-
-const publishedCatalogURL = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json";
+import { configureNetworkProxy, networkFetch, normalizeProxyURL, redactProxyURL, summary as networkProxySummary, testProxyConnection, validateNetworkProxy } from "./network-proxy.ts";
+import { configureDownloadSources, normalizeDownloadSettings } from "./download-sources.ts";
+import { marketAsset, marketMetadata } from "./market-download.ts";
 
 const marketFiles = new Map([
   ["index.html", "text/html"],
@@ -287,52 +287,66 @@ export async function startWeb(config: any, services: any, runtime: any) {
           return send(415, { error: "请使用 JSON 提交访问设置。" });
         return send(200, await access.update(await body(req), res, () => authorized(req) && access.allows(req)));
       }
-      if (pathname === "/api/network" && req.method === "GET") {
+      if (pathname === "/api/network" && (req.method === "GET" || req.method === "POST")) {
         const { revision, settings } = services.modelConfig.networkSettings();
-        return send(200, { revision, settings, effective: networkProxySummary() });
-      }
-      if (pathname === "/api/network" && req.method === "POST") {
+        const displayURL = (value: string) => {
+          const normalized = normalizeProxyURL(value);
+          return normalized && !normalized.includes("@") ? value : redactProxyURL(normalized);
+        };
+        const visible = (value: typeof settings) => ({ ...value, url: displayURL(value.url) });
+        if (req.method === "GET") return send(200, { revision, settings: visible(settings), effective: networkProxySummary() });
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
-          return send(415, { error: "请使用 JSON 提交网络代理设置。" });
+          return send(415, { error: "请使用 JSON 提交网络设置。" });
         const input = await body(req, 8192);
-        const url = typeof input?.url === "string" ? input.url : "";
-        const noProxy = typeof input?.no_proxy === "string" ? input.no_proxy : "";
+        if (!input || typeof input !== "object" || Array.isArray(input) ||
+            (input.enabled !== undefined && typeof input.enabled !== "boolean") ||
+            (input.url !== undefined && typeof input.url !== "string") ||
+            (input.no_proxy !== undefined && typeof input.no_proxy !== "string"))
+          return send(400, { error: "网络设置格式无效。" });
+        if (input.revision !== revision) return send(409, { error: "网络设置已变化，请刷新后重新编辑。" });
+        // 打开的旧版页面只提交代理字段。修改下载源时也应保留被掩码保护的代理凭据。
+        const url = input.url === undefined || input.url === displayURL(settings.url) ? settings.url : input.url;
+        const noProxy = input.no_proxy ?? settings.no_proxy;
         if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
-        const candidate = { enabled: input?.enabled === true, url, no_proxy: noProxy };
-        // 先试建代理再保存：创建失败时既不写配置，也不动原来的连接。
-        try { validateNetworkProxy(candidate, process.env); }
-        catch (error: any) {
-          return send(400, { error: "代理地址无效，无法创建代理连接：" + String(error?.message ?? error).slice(0, 120) });
+        let downloads;
+        try {
+          downloads = normalizeDownloadSettings({
+            download_mode: input.download_mode === undefined ? settings.download_mode : input.download_mode,
+            mirror_url: input.mirror_url === undefined ? settings.mirror_url : input.mirror_url,
+          });
+        } catch (error) {
+          return send(400, { error: error instanceof Error ? error.message : "请检查下载源设置。" });
         }
-        const saved = await services.modelConfig.setNetworkSettings(String(input?.revision ?? ""), candidate);
-        // 保存成功后立即生效：重建分发器并回报实际生效的来源。
-        const effective = configureNetworkProxy({ enabled: saved.settings.enabled, url: saved.settings.url, no_proxy: saved.settings.no_proxy }, process.env);
-        return send(200, { ...saved, effective });
+        const candidate = { enabled: input.enabled ?? settings.enabled, url, no_proxy: noProxy, ...downloads };
+        const proxyChanged = candidate.enabled !== settings.enabled || url !== settings.url || noProxy !== settings.no_proxy;
+        if (proxyChanged) {
+          try { validateNetworkProxy(candidate, process.env); }
+          catch { return send(400, { error: "代理地址无效，无法创建代理连接。" }); }
+        }
+        const saved = await services.modelConfig.setNetworkSettings(revision, candidate);
+        // 只改下载源时不要重建代理，避免中断已在途的请求。
+        if (proxyChanged) configureNetworkProxy(saved.settings, process.env);
+        configureDownloadSources(saved.settings);
+        return send(200, { revision: saved.revision, settings: visible(saved.settings), effective: networkProxySummary() });
       }
       if (pathname === "/api/network/test" && req.method === "POST") {
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
           return send(415, { error: "请使用 JSON 提交测试请求。" });
         return send(200, await testProxyConnection());
       }
-      if (pathname === "/api/market-catalog" && req.method === "GET") {
-        // 商店目录改由服务端读取：浏览器不再直连 GitHub，代理设置对商店列表同样生效。
+      const icon = /^\/api\/market-icons\/([a-f0-9]{64})\.png$/.exec(pathname);
+      if (icon && req.method === "GET") {
         try {
-          const response = await networkFetch(publishedCatalogURL, { cache: "no-store", redirect: "error", credentials: "omit",
-            referrerPolicy: "no-referrer", signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]) });
-          if (!response.ok || !response.body) {
-            await response.body?.cancel();
-            return send(502, { error: "暂时无法获取插件目录，请稍后重试。" });
-          }
-          const reader = response.body.getReader(), chunks: Uint8Array[] = [];
-          let size = 0;
-          for (;;) {
-            const item = await reader.read();
-            if (item.done) break;
-            size += item.value.length;
-            if (size > 4 * 1024 * 1024) { await reader.cancel(); return send(502, { error: "插件目录过大。" }); }
-            chunks.push(item.value);
-          }
-          return send(200, JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          const png = await marketAsset("icon", icon[1], lifetime.signal);
+          res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff" });
+          return res.end(png);
+        } catch { return send(404, { error: "插件图标暂不可用。" }); }
+      }
+      if (pathname === "/api/market-catalog" && req.method === "GET") {
+        try {
+          const catalog = await marketMetadata("catalog.json", lifetime.signal);
+          return send(200, JSON.parse(catalog.toString("utf8")));
         } catch (error) {
           logger.warn("插件目录读取失败", { error });
           return send(502, { error: "暂时无法获取插件目录，请稍后重试。" });
