@@ -12,7 +12,7 @@ import { join, resolve, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Logger } from "./logger.ts";
 import { proxyURL, timeoutSeconds, withModelResponse } from "./model-http.ts";
-import { normalizeProxyURL } from "./network-proxy.ts";
+import { normalizeProxyURL, proxyAddressError, redactProxyURL } from "./network-proxy.ts";
 import { defaultDownloadMode, normalizeDownloadSettings, type DownloadSettings } from "./download-sources.ts";
 import type { ModelConnection } from "./model-connection.ts";
 import type { ModelPreset } from "./plugin-api.ts";
@@ -64,6 +64,15 @@ export interface ModelDefinition {
   cache_prefix_for?: string;
   cache_cost_baseline?: CacheCostBaseline;
 }
+// A masked legacy value must stay distinct from an empty URL (opt in to the environment).
+function storedProxyURL(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "";
+  const url = normalizeProxyURL(value);
+  if (url) return url;
+  const masked = redactProxyURL(value);
+  return /^http:\/\/\*\*\*@[^/?#@]+$/.test(masked) ? masked : "[旧代理地址已隐藏]";
+}
+
 export class ModelConfigError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -711,7 +720,7 @@ export class ModelConfig {
       settings: {
         ...downloads,
         enabled: network.enabled === true,
-        url: typeof network.url === "string" ? network.url : "",
+        url: storedProxyURL(network.url),
         no_proxy: typeof network.no_proxy === "string" ? network.no_proxy : "",
       },
     };
@@ -724,10 +733,18 @@ export class ModelConfig {
       const disk = parseConfig(raw);
       const next = { ...disk.network, ...settings };
       const enabled = next.enabled === true;
-      const url = normalizeProxyURL(next.url);
       const no_proxy = typeof next.no_proxy === "string" ? next.no_proxy : "";
-      if (enabled && !url)
-        throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
+      const rawURL = typeof next.url === "string" ? next.url.trim() : "";
+      let url = normalizeProxyURL(rawURL);
+      if (rawURL && !url) {
+        // v0.1.25 accepted proxy credentials. A download-only edit must neither
+        // erase a legacy URL nor replace it with its mask or an environment proxy.
+        const old = disk.network;
+        if (!old?.url || (settings.url !== undefined && rawURL !== storedProxyURL(old.url)) ||
+            (enabled && (old.enabled !== true || no_proxy !== (old.no_proxy ?? ""))))
+          throw new ModelConfigError(proxyAddressError, 400);
+        url = old.url;
+      }
       const downloads = normalizeDownloadSettings(next);
       const known = { enabled, url, no_proxy, ...downloads };
       if (enabled || url || no_proxy || downloads.download_mode !== defaultDownloadMode || downloads.mirror_url ||

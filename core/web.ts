@@ -24,7 +24,7 @@ import { officialUpdateEntries, readOfficialUpdateEntries } from "./official-upd
 import { HostUpdates } from "./host-updates.ts";
 import { CacheDiagnostics } from "./cache-diagnostics.ts";
 import { ConsoleAccess } from "./console-access.ts";
-import { configureNetworkProxy, networkFetch, normalizeProxyURL, redactProxyURL, summary as networkProxySummary, testProxyConnection, validateNetworkProxy } from "./network-proxy.ts";
+import { configureNetworkProxy, networkFetch, normalizeProxyURL, proxyAddressError, summary as networkProxySummary, testProxyConnection, validateNetworkProxy } from "./network-proxy.ts";
 import { configureDownloadSources, normalizeDownloadSettings } from "./download-sources.ts";
 import { marketAsset, marketMetadata } from "./market-download.ts";
 
@@ -289,12 +289,11 @@ export async function startWeb(config: any, services: any, runtime: any) {
       }
       if (pathname === "/api/network" && (req.method === "GET" || req.method === "POST")) {
         const { revision, settings } = services.modelConfig.networkSettings();
-        const displayURL = (value: string) => {
-          const normalized = normalizeProxyURL(value);
-          return normalized && !normalized.includes("@") ? value : redactProxyURL(normalized);
-        };
-        const visible = (value: typeof settings) => ({ ...value, url: displayURL(value.url) });
-        if (req.method === "GET") return send(200, { revision, settings: visible(settings), effective: networkProxySummary() });
+        const view = (value: typeof settings) => ({
+          settings: value, effective: networkProxySummary(),
+          ...(value.url && !normalizeProxyURL(value.url) ? { invalidProxy: true } : {}),
+        });
+        if (req.method === "GET") return send(200, { revision, ...view(settings) });
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
           return send(415, { error: "请使用 JSON 提交网络设置。" });
         const input = await body(req, 8192);
@@ -304,8 +303,7 @@ export async function startWeb(config: any, services: any, runtime: any) {
             (input.no_proxy !== undefined && typeof input.no_proxy !== "string"))
           return send(400, { error: "网络设置格式无效。" });
         if (input.revision !== revision) return send(409, { error: "网络设置已变化，请刷新后重新编辑。" });
-        // 打开的旧版页面只提交代理字段。修改下载源时也应保留被掩码保护的代理凭据。
-        const url = input.url === undefined || input.url === displayURL(settings.url) ? settings.url : input.url;
+        const url = input.url === undefined ? settings.url : input.url.trim();
         const noProxy = input.no_proxy ?? settings.no_proxy;
         if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
         let downloads;
@@ -320,19 +318,30 @@ export async function startWeb(config: any, services: any, runtime: any) {
         const candidate = { enabled: input.enabled ?? settings.enabled, url, no_proxy: noProxy, ...downloads };
         const proxyChanged = candidate.enabled !== settings.enabled || url !== settings.url || noProxy !== settings.no_proxy;
         if (proxyChanged) {
+          if (url && !normalizeProxyURL(url) && (url !== settings.url || candidate.enabled))
+            return send(400, { error: proxyAddressError });
           try { validateNetworkProxy(candidate, process.env); }
-          catch { return send(400, { error: "代理地址无效，无法创建代理连接。" }); }
+          catch { return send(400, { error: "请填写有效的 HTTP 代理地址，或设置可用的 HTTPS_PROXY / HTTP_PROXY 环境变量。" }); }
         }
         const saved = await services.modelConfig.setNetworkSettings(revision, candidate);
         // 只改下载源时不要重建代理，避免中断已在途的请求。
         if (proxyChanged) configureNetworkProxy(saved.settings, process.env);
         configureDownloadSources(saved.settings);
-        return send(200, { revision: saved.revision, settings: visible(saved.settings), effective: networkProxySummary() });
+        return send(200, { revision: saved.revision, ...view(saved.settings) });
       }
       if (pathname === "/api/network/test" && req.method === "POST") {
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
           return send(415, { error: "请使用 JSON 提交测试请求。" });
-        return send(200, await testProxyConnection());
+        const input = await body(req, 8192);
+        // 面板会带上当前（可能尚未保存的）输入；没有字段时回退到已生效的配置。
+        const hasCandidate = input && ["enabled", "url", "no_proxy"].some(key => typeof input[key] !== "undefined");
+        const url = typeof input?.url === "string" ? input.url : "";
+        const noProxy = typeof input?.no_proxy === "string" ? input.no_proxy : "";
+        if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
+        const candidate = hasCandidate
+          ? { enabled: input?.enabled === true, url, no_proxy: noProxy }
+          : undefined;
+        return send(200, await testProxyConnection("https://github.com", 15_000, candidate));
       }
       const icon = /^\/api\/market-icons\/([a-f0-9]{64})\.png$/.exec(pathname);
       if (icon && req.method === "GET") {
