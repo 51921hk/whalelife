@@ -84,22 +84,44 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     assert.equal(tested.value.mode, "proxy");
     assert.ok(tested.value.error);
 
-    // 密码含无效百分号编码：地址能解析但建不出 ProxyAgent，必须 400 且原设置不变。
-    const rejected = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:pw%zz@127.0.0.1:9", no_proxy: "" });
+    // 带认证信息的代理地址被拒绝（沿用模型连接的代理限制），整个响应都不出现凭据。
+    const rejected = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:fake-pass@127.0.0.1:9", no_proxy: "" });
     assert.equal(rejected.status, 400);
-    assert.doesNotMatch(JSON.stringify(rejected.value), /fake-user|pw%zz/);
+    assert.match(String(rejected.value.error), /不可包含凭据/);
+    assert.doesNotMatch(JSON.stringify(rejected.value), /fake-user|fake-pass/);
+    // 原设置与生效配置保持不变。
     const afterReject = await json("/api/network");
     assert.equal(afterReject.value.revision, "rev-2");
     assert.equal(afterReject.value.settings.url, "127.0.0.1:9");
     assert.equal(afterReject.value.effective.url, "http://127.0.0.1:9");
+    assert.doesNotMatch(JSON.stringify(afterReject.value), /fake-user|fake-pass/);
 
-    // 带认证信息的地址可以保存，但生效摘要与测试结果都不回显凭据。
-    const credentialed = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:fake-pass@127.0.0.1:9", no_proxy: "" });
-    assert.equal(credentialed.status, 200);
-    assert.doesNotMatch(JSON.stringify(credentialed.value.effective), /fake-user|fake-pass/);
-    assert.equal(credentialed.value.effective.url, "http://***@127.0.0.1:9");
-    const testedCredentialed = await json("/api/network/test", {});
-    assert.doesNotMatch(JSON.stringify(testedCredentialed.value), /fake-user|fake-pass/);
+    // 测试按钮使用当前输入（可能尚未保存），并按目标地址实际路线回报。
+    const originalFetch = globalThis.fetch;
+    const seen: any[] = [];
+    globalThis.fetch = (async (target: any, init: any) => {
+      if (String(target).startsWith(base)) return originalFetch(target, init);
+      seen.push({ target: String(target), dispatcher: init?.dispatcher });
+      return new Response(null, { status: 200 });
+    }) as typeof fetch;
+    try {
+      // NO_PROXY 命中 github.com：实际直连。
+      const bypassed = await json("/api/network/test", { enabled: true, url: "http://127.0.0.1:9", no_proxy: "github.com" });
+      assert.equal(bypassed.status, 200);
+      assert.equal(bypassed.value.mode, "direct");
+      assert.equal(bypassed.value.proxy, "");
+      assert.equal(seen.at(-1).dispatcher, undefined);
+      // 未命中：经代理。
+      const proxied = await json("/api/network/test", { enabled: true, url: "http://127.0.0.1:9", no_proxy: "" });
+      assert.equal(proxied.value.mode, "proxy");
+      assert.equal(proxied.value.proxy, "http://127.0.0.1:9");
+      assert.notEqual(seen.at(-1).dispatcher, undefined);
+      // 候选关闭时按直连测试。
+      const off = await json("/api/network/test", { enabled: false, url: "", no_proxy: "" });
+      assert.equal(off.value.mode, "direct");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
 
     // 商店目录由服务端转发：把上游 fetch 换成固定响应，浏览器端只连本机。
     const original = globalThis.fetch;
@@ -151,4 +173,25 @@ test("the settings panel renders the proxy switch, address fields and a connecti
   assert.doesNotMatch(html, /环境变量：/);
   assert.match(html, /HTTP 200.*321 ms.*经代理/);
   assert.doesNotMatch(html, /data-proxy-toggle/);
+  // 说明里写清影响范围包含未单独设置代理的模型请求。
+  assert.match(html, /模型请求/);
+  // 关闭态说明默认直连，且不读取环境变量里的代理。
+  const off = mod.networkSettingsContent({ networkSettings: { expanded: true,
+    data: { ...data, settings: { enabled: false, url: "", no_proxy: "" } } } });
+  assert.match(off, /默认关闭/);
+  assert.match(off, /不读取环境变量/);
+  // 未保存的输入优先显示，测试或保存失败后不会被刷掉。
+  const draft = mod.networkSettingsContent({ networkSettings: { expanded: true, data,
+    draft: { enabled: true, url: "http://10.0.0.9:8080", no_proxy: "" } } });
+  assert.match(draft, /id="network-proxy-url"[^>]*value="http:\/\/10\.0\.0\.9:8080"/);
+  assert.doesNotMatch(draft, /id="network-proxy-url"[^>]*value="http:\/\/127\.0\.0\.1:7890"/);
+  // 测试结果按目标实际路线显示，并标注「尚未保存」。
+  const direct = mod.networkSettingsContent({ networkSettings: { expanded: true, data,
+    draft: { enabled: true, url: "http://10.0.0.9:8080", no_proxy: "github.com" },
+    result: { ok: true, url: "https://github.com", status: 200, ms: 12, mode: "direct", proxy: "" } } });
+  assert.match(direct, /直连/);
+  assert.match(direct, /按当前填写，尚未保存/);
+  const proxied = mod.networkSettingsContent({ networkSettings: { expanded: true, data,
+    result: { ok: true, url: "https://github.com", status: 200, ms: 12, mode: "proxy", proxy: "http://127.0.0.1:7890" } } });
+  assert.match(proxied, /经代理 http:\/\/127\.0\.0\.1:7890/);
 });

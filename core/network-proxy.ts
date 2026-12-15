@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 // 主干出网代理：默认关闭。开启后，本模块把代理分发器挂到所有 fetch 上；
-// 关闭时行为与改动前完全一致。界面配置优先，未配置时回落到环境变量。
+// 关闭时行为与改动前完全一致，也不读取环境变量里的代理。
 import { isIP } from "node:net";
 import { ProxyAgent } from "undici";
 
@@ -30,7 +30,7 @@ export function redactProxyURL(value: string): string {
   }
 }
 
-/** 规范化代理地址：允许省略协议；只接受 undici 能隧道的 HTTP 代理。 */
+/** 规范化代理地址：允许省略协议；只接受 undici 能隧道的 HTTP 代理，且不允许携带凭据。 */
 export function normalizeProxyURL(value: unknown): string {
   if (typeof value !== "string") return "";
   let text = value.trim();
@@ -38,10 +38,11 @@ export function normalizeProxyURL(value: unknown): string {
   if (!scheme.test(text)) text = "http://" + text;
   let parsed: URL;
   try { parsed = new URL(text); } catch { return ""; }
-  if (parsed.protocol !== "http:" || !parsed.hostname || parsed.search || parsed.hash) return "";
+  // 与模型连接的代理限制一致：地址里不能带用户名、密码、路径、查询参数或片段。
+  if (parsed.protocol !== "http:" || !parsed.hostname || parsed.username || parsed.password ||
+      parsed.search || parsed.hash) return "";
   if (parsed.pathname !== "" && parsed.pathname !== "/") return "";
-  const credentials = parsed.username ? parsed.username + (parsed.password ? ":" + parsed.password : "") + "@" : "";
-  return parsed.protocol + "//" + credentials + parsed.host;
+  return parsed.protocol + "//" + parsed.host;
 }
 
 export function parseNoProxy(value: unknown): string[] {
@@ -76,14 +77,23 @@ const envNoProxy = (env: NodeJS.ProcessEnv) => env.NO_PROXY ?? env.no_proxy;
 
 interface ProxyPlan { state?: { url: string; source: "settings" | "env"; noProxy: string[] }; agent?: ProxyAgent }
 
-/** 先造候选代理但不切换：创建失败会抛出，当前状态和连接不受影响。 */
+const invalidAddress = () => Error("代理地址仅支持 HTTP/HTTPS 主机及端口，不可包含凭据、路径或查询参数");
+const missingAddress = () => Error("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890（留空则使用环境变量 HTTPS_PROXY / HTTP_PROXY）");
+
+/** 计算一份设置对应的代理：开关关闭时直接返回空计划，不读取环境变量。 */
 function planNetworkProxy(settings: NetworkProxySettings | undefined, env: NodeJS.ProcessEnv): ProxyPlan {
-  const configured = settings?.enabled === true ? normalizeProxyURL(settings.url) : "";
-  const source = configured ? "settings" : "env";
+  if (settings?.enabled !== true) return {};
+  const raw = typeof settings.url === "string" ? settings.url.trim() : "";
+  const configured = normalizeProxyURL(raw);
+  if (raw && !configured) throw invalidAddress();
+  // 地址留空时使用环境变量；这是用户显式打开开关后的选择。
   const chosen = configured || envURL(env);
-  const noProxy = parseNoProxy(configured ? settings?.no_proxy : envNoProxy(env));
-  if (!chosen) return {};
-  return { state: { url: chosen, source, noProxy }, agent: new ProxyAgent({ uri: chosen, proxyTunnel: true }) };
+  if (!chosen) throw missingAddress();
+  return {
+    state: { url: chosen, source: configured ? "settings" : "env",
+      noProxy: parseNoProxy(configured ? settings.no_proxy : envNoProxy(env)) },
+    agent: new ProxyAgent({ uri: chosen, proxyTunnel: true }),
+  };
 }
 
 /** 试建代理并立即释放；保存设置前调用，创建失败直接抛出。 */
@@ -122,18 +132,43 @@ export async function networkFetch(input: string | URL, init: RequestInit = {}) 
   return dispatcher ? fetch(input, { ...init, dispatcher } as RequestInit) : fetch(input, init);
 }
 
-/** 连接测试：默认只测 github.com，返回状态码与耗时。 */
-export async function testProxyConnection(target = "https://github.com", timeoutMs = 15_000): Promise<NetworkProxyTest> {
+/** 连接测试：按目标地址实际使用的路线回报，可传入尚未保存的候选设置。 */
+export async function testProxyConnection(target = "https://github.com", timeoutMs = 15_000,
+  candidate?: NetworkProxySettings, env: NodeJS.ProcessEnv = process.env): Promise<NetworkProxyTest> {
   const started = performance.now();
-  const mode = state ? "proxy" : "direct";
-  const proxy = redactProxyURL(state?.url ?? "");
   const elapsed = () => Math.round(performance.now() - started);
+  let testState = state;
+  let testAgent = agent;
+  let owned: ProxyAgent | undefined;
+  if (candidate !== undefined) {
+    try {
+      const plan = planNetworkProxy(candidate, env);
+      testState = plan.state;
+      testAgent = plan.agent;
+      owned = plan.agent;
+    } catch (error: any) {
+      return { ok: false, url: target, ms: elapsed(), mode: "direct", proxy: "",
+        error: String(error?.message ?? error).slice(0, 200) };
+    }
+  }
+  let route: ProxyAgent | undefined;
+  if (testState && testAgent) {
+    const url = new URL(target);
+    const port = url.port || (url.protocol === "https:" ? "443" : "80");
+    route = bypassProxy(url.hostname, port, testState.noProxy) ? undefined : testAgent;
+  }
+  const mode = route ? "proxy" : "direct";
+  const proxy = route ? redactProxyURL(testState?.url ?? "") : "";
   try {
-    const response = await networkFetch(target, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(target, { method: "HEAD", redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs), ...(route ? { dispatcher: route } : {}) } as RequestInit);
     await response.body?.cancel();
-    return { ok: response.status > 0 && response.status < 500, url: target, status: response.status, ms: elapsed(), mode, proxy };
+    return { ok: response.status > 0 && response.status < 500, url: target, status: response.status,
+      ms: elapsed(), mode, proxy };
   } catch (error: any) {
     const message = error?.name === "TimeoutError" ? "连接超时" : String(error?.message ?? error).slice(0, 200);
     return { ok: false, url: target, ms: elapsed(), mode, proxy, error: message };
+  } finally {
+    owned?.destroy().catch(() => {});
   }
 }

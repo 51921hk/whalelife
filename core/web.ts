@@ -312,7 +312,16 @@ export async function startWeb(config: any, services: any, runtime: any) {
       if (pathname === "/api/network/test" && req.method === "POST") {
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
           return send(415, { error: "请使用 JSON 提交测试请求。" });
-        return send(200, await testProxyConnection());
+        const input = await body(req, 8192);
+        // 面板会带上当前（可能尚未保存的）输入；没有字段时回退到已生效的配置。
+        const hasCandidate = input && ["enabled", "url", "no_proxy"].some(key => typeof input[key] !== "undefined");
+        const url = typeof input?.url === "string" ? input.url : "";
+        const noProxy = typeof input?.no_proxy === "string" ? input.no_proxy : "";
+        if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
+        const candidate = hasCandidate
+          ? { enabled: input?.enabled === true, url, no_proxy: noProxy }
+          : undefined;
+        return send(200, await testProxyConnection("https://github.com", 15_000, candidate));
       }
       if (pathname === "/api/market-catalog" && req.method === "GET") {
         // 商店目录改由服务端读取：浏览器不再直连 GitHub，代理设置对商店列表同样生效。

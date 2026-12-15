@@ -703,7 +703,8 @@ export class ModelConfig {
       revision: hash(raw),
       settings: {
         enabled: network.enabled === true,
-        url: typeof network.url === "string" ? network.url : "",
+        // 读回时再规范化一次：手工改动或旧数据里的凭据、非法地址不会回显到控制台。
+        url: normalizeProxyURL(network.url),
         no_proxy: typeof network.no_proxy === "string" ? network.no_proxy : "",
       },
     };
@@ -713,9 +714,11 @@ export class ModelConfig {
       const raw = await readFile(this.file, "utf8");
       if (!revision || hash(raw) !== revision)
         throw new ModelConfigError("网络代理设置已变化，请刷新后重新编辑", 409);
-      const url = normalizeProxyURL(settings.url);
-      if (settings.enabled && !url)
-        throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
+      const rawURL = typeof settings.url === "string" ? settings.url.trim() : "";
+      const url = normalizeProxyURL(rawURL);
+      // 地址非空但规范化失败（凭据、路径、非 HTTP）时拒绝保存；留空表示使用环境变量。
+      if (rawURL && !url)
+        throw new ModelConfigError("代理地址仅支持 HTTP/HTTPS 主机及端口，不可包含凭据、路径或查询参数", 400);
       const disk = parseConfig(raw);
       if (settings.enabled || url || settings.no_proxy)
         disk.network = { enabled: settings.enabled === true, url, no_proxy: settings.no_proxy };
