@@ -18,11 +18,14 @@ const hash = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 test("download settings route fixed assets only and reject ambiguous custom endpoints", () => {
   configureDownloadSources();
+  assert.deepEqual(urls(), [prefixed, "https://ghfast.top/" + archive, archive]);
+  configureDownloadSources({ download_mode: "auto" });
   assert.deepEqual(urls(), [archive, prefixed]);
   configureDownloadSources({ download_mode: "github" });
   assert.deepEqual(urls(), [archive]);
   configureDownloadSources({ download_mode: "mirror" });
   assert.deepEqual(urls(), [prefixed, archive]);
+  configureDownloadSources();
   for (const url of [archive + "?credential=secret", archive + "#fragment", archive.replace("github.com", "user@github.com"),
     archive.replace("github.com", "github.com.example"), archive.replace("v0.1.2", "%2F"),
     archive.replace("releases/download/v0.1.2", "releases/latest/download"), raw + "catalog.json", raw + "official-releases.json",
@@ -72,7 +75,7 @@ test("catalog and registry use official GitHub Contents only on transport failur
 });
 
 test("inventory and icon bytes must match the trusted digest even on fallback", async () => {
-  configureDownloadSources({ download_mode: "mirror" });
+  configureDownloadSources();
   for (const kind of ["icon", "inventory"] as const) {
     const data = kind === "icon" ? Buffer.from("89504e470d0a1a0a00", "hex") : Buffer.from('{"owned":true}');
     const digest = hash(data);
@@ -81,9 +84,11 @@ test("inventory and icon bytes must match the trusted digest even on fallback", 
     assert.deepEqual(await marketAsset(kind, digest, signal, async (input, init) => {
       visited.push(String(input));
       assert.equal(init?.redirect, "error");
-      return new Response(visited.length === 1 ? "bad" : data);
+      if (visited.length === 1) return new Response("bad");
+      if (visited.length === 2) return Response.redirect("https://untrusted.example/");
+      return new Response(data);
     }), data);
-    assert.deepEqual(visited, ["https://gh-proxy.org/" + raw + file, raw + file]);
+    assert.deepEqual(visited, ["https://gh-proxy.org/" + raw + file, "https://ghfast.top/" + raw + file, raw + file]);
     await assert.rejects(marketAsset(kind, digest, signal, async () => new Response("wrong")), /SHA-256/);
     await assert.rejects(marketAsset(kind, "../bad", signal), /摘要无效/);
   }

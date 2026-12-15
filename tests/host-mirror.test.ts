@@ -4,12 +4,12 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
-import { configureDownloadSources } from "../core/download-sources.ts";
+import { configureDownloadSources, downloadCandidates } from "../core/download-sources.ts";
 import { hostAssetName, hostManifestName, hostReleaseRootFiles, latestHostRelease, stageHostRelease } from "../core/host-release.ts";
 import { HostUpdates } from "../core/host-updates.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
@@ -47,6 +47,15 @@ const stage = () => temporaryDirectory("whale-host-mirror-");
 function configure(t: TestContext, mode = "custom") {
   configureDownloadSources({ download_mode: mode, mirror_url: mode === "custom" ? mirror : "" });
   t.after(() => configureDownloadSources({ download_mode: "github" }));
+}
+
+function automaticURLs(source: string) {
+  const urls = downloadCandidates(new URL(source));
+  assert.equal(urls.length, 3);
+  assert.equal(new Set(urls.map(url => url.origin)).size, 3);
+  assert.equal(urls[0].href, "https://gh-proxy.org/" + source);
+  assert.equal(urls[2].href, source);
+  return urls.map(url => url.href);
 }
 
 test("healthy GitHub checks never query the API or mirror, even with a preferred mirror for archives", async t => {
@@ -119,6 +128,62 @@ test("transport fallback checks the official latest release then verifies its ta
   assert.deepEqual(waits, [10_000, 8_000]);
 });
 
+test("automatic manifest retry reserves time for the second mirror after the GitHub API pins the tag", async t => {
+  configure(t, "multi");
+  const [first, second] = automaticURLs(tagged);
+  const calls: string[] = [], waits: number[] = [];
+  const timers: AbortController[] = [];
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    waits.push(ms);
+    const controller = new AbortController();
+    timers.push(controller);
+    return controller.signal;
+  });
+  const result = await latestHostRelease("0.9.1", async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === latest) throw TypeError("network");
+    if (url === api) {
+      elapsed += 2_000;
+      return Response.json(metadata);
+    }
+    assert.equal(init?.credentials, "omit");
+    assert.equal(init?.redirect, "manual");
+    if (url === first) {
+      timers[2].abort(new DOMException("timeout", "TimeoutError"));
+      init!.signal!.throwIfAborted();
+    }
+    assert.equal(url, second);
+    assert.equal(init!.signal, timers[1].signal);
+    return new Response(manifest);
+  });
+  assert.deepEqual(waits, [10_000, 8_000, 3_000]);
+  assert.deepEqual(calls, [latest, api, first, second]);
+  assert.deepEqual(result, release);
+});
+
+test("both manifest mirrors must match one pin and a caller cancellation stops the chain", async t => {
+  configure(t, "multi");
+  const [first, second] = automaticURLs(tagged);
+  const calls: string[] = [];
+  const check = (cancel: boolean, validSecond: boolean) => latestHostRelease("0.9.1", async input => {
+    const url = String(input);
+    calls.push(url);
+    if (url === latest) throw TypeError("network");
+    if (url === api) return Response.json(metadata);
+    if (cancel) throw new DOMException("cancelled", "AbortError");
+    return new Response(url === second && validSecond ? manifest : manifest.replace(release.digest, "0".repeat(64)));
+  });
+  assert.deepEqual(await check(false, true), release);
+  assert.deepEqual(calls.splice(0), [latest, api, first, second]);
+  await assert.rejects(check(false, false), /SHA-256/);
+  assert.deepEqual(calls.splice(0), [latest, api, first, second]);
+  await assert.rejects(check(true, false), /cancelled/);
+  assert.deepEqual(calls, [latest, api, first]);
+});
+
 test("a broken signed CDN transfer cannot leak the redirect or switch the original tag", async t => {
   configure(t, "auto");
   const cdn = "https://release-assets.githubusercontent.com/manifest?signature=temporary";
@@ -181,12 +246,12 @@ test("a mirror cannot redirect, truncate, inflate or replace the pinned manifest
 
 test("a cancellation or GitHub-only configuration never spends a release API request", async t => {
   configure(t);
-  for (const mode of ["auto", "github", "custom"]) {
+  for (const mode of ["auto", "multi", "github", "custom"]) {
     configureDownloadSources({ download_mode: mode, mirror_url: "https://github.com" });
     const calls: string[] = [];
     await assert.rejects(latestHostRelease("0.9.1", async url => {
       calls.push(String(url));
-      if (mode === "auto") throw new DOMException("cancelled", "AbortError");
+      if (mode === "auto" || mode === "multi") throw new DOMException("cancelled", "AbortError");
       throw TypeError("network");
     }), /network|cancelled/);
     assert.deepEqual(calls, [latest]);
@@ -250,7 +315,7 @@ test("mirror redirects, size violations, corrupt bytes and interrupted streams r
   }
 });
 
-test("automatic fallback on a stalled CDN sends only the public URL to the alternate source", async t => {
+test("existing auto settings still start with GitHub and forward only the original URL after a stalled CDN", async t => {
   configure(t, "auto");
   const root = await stage();
   const cdn = "https://release-assets.githubusercontent.com/archive?signature=temporary";
@@ -264,11 +329,74 @@ test("automatic fallback on a stalled CDN sends only the public URL to the alter
     init!.signal!.throwIfAborted();
     return valid();
   });
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls.slice(0, 2), [assetURL, cdn]);
-  assert.ok(calls[2].endsWith(assetURL));
-  assert.notEqual(new URL(calls[2]).origin, new URL(assetURL).origin);
-  assert.equal(new URL(calls[2]).search, "");
+  assert.deepEqual(calls, [assetURL, cdn, "https://gh-proxy.org/" + assetURL]);
+});
+
+test("multi archive download tries both mirrors before GitHub and keeps signed CDN links private", async t => {
+  configure(t, "multi");
+  const [first, second] = automaticURLs(assetURL);
+  const root = await stage();
+  const cdn = "https://release-assets.githubusercontent.com/archive?signature=temporary";
+  const calls: string[] = [];
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await stageHostRelease(release, root, async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === first || url === second) {
+      t.mock.timers.tick(6_000);
+      init!.signal!.throwIfAborted();
+    }
+    if (url === assetURL) return Response.redirect(cdn);
+    return valid();
+  });
+  assert.deepEqual(calls, [first, second, assetURL, cdn]);
+  assert.equal(new URL(first).search, "");
+  assert.equal(new URL(second).search, "");
+});
+
+test("a valid second mirror avoids an origin request and a failed staging write never retries a download", async t => {
+  configure(t, "multi");
+  const [first, second] = automaticURLs(assetURL);
+  const calls: string[] = [];
+  const root = await stage();
+  await stageHostRelease(release, root, async url => {
+    calls.push(String(url));
+    return String(url) === first ? new Response(new Uint8Array(archive.length)) : valid();
+  });
+  assert.deepEqual(calls.splice(0), [first, second]);
+  assert.equal(await readFile(join(root, "core/index.ts"), "utf8"), contents["core/index.ts"]);
+  const destination = await stage();
+  const occupied = join(destination, "package.json");
+  await assert.rejects(stageHostRelease(release, destination, async url => {
+    calls.push(String(url));
+    await writeFile(occupied, "preserve this file", { flag: "wx" });
+    return valid();
+  }), { code: "EEXIST" });
+  assert.equal(await readFile(occupied, "utf8"), "preserve this file");
+  assert.deepEqual(calls, [first]);
+});
+
+test("a shared deadline or a cancellation during the second archive attempt leaves GitHub untouched", async t => {
+  configure(t, "multi");
+  const [first, second] = automaticURLs(assetURL);
+  const root = await stage();
+  for (const timeout of [false, true]) {
+    const calls: string[] = [];
+    const deadline = new AbortController();
+    const timer = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    await assert.rejects(stageHostRelease(release, root, async (input, init) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === first) return new Response(null, { status: 503 });
+      if (!timeout) throw new DOMException("cancelled", "AbortError");
+      deadline.abort(new DOMException("timeout", "TimeoutError"));
+      init!.signal!.throwIfAborted();
+      return valid();
+    }), timeout ? /timeout/ : /cancelled/);
+    timer.mock.restore();
+    assert.deepEqual(calls, [first, second]);
+    assert.deepEqual(await readdir(root), []);
+  }
 });
 
 test("invalid pins, cancellation and failed verification leave the staging area empty", async t => {

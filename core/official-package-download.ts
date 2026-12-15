@@ -47,7 +47,7 @@ async function openAsset(source: URL, signal: AbortSignal, github: boolean): Pro
       redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer",
       headers: { Accept: "application/octet-stream", "Accept-Encoding": "identity" }, signal,
     });
-    if (response.status === 200 && response.body) return response;
+    if (response.status === 200 && response.body && !response.redirected) return response;
     await response.body?.cancel();
     if (!redirects.has(response.status)) throw Error(`获取 ${github ? "GitHub" : "镜像"} 发行包失败（HTTP ${response.status}）。`);
     if (!github) throw Error("拒绝镜像发行包重定向。");
@@ -166,6 +166,8 @@ export async function ensureOfficialPackage(root: string, asset: OfficialAsset, 
     const signal = AbortSignal.any(signals);
     const failed = (error: unknown): never => {
       shutdown?.throwIfAborted();
+      deadline.throwIfAborted();
+      if (error instanceof Error && error.name === "AbortError" && !controller.signal.aborted) throw error;
       if (signal.aborted) throw new TransferError(`下载 ${label} 发行包超时，请重试。`);
       if (error instanceof Error && !(error instanceof TypeError)) throw new TransferError(error.message);
       throw new TransferError(`无法完整读取 ${label} 发行包，请检查网络后重试。`);

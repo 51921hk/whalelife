@@ -3,10 +3,12 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 /** Routing for public, digest-pinned artifacts only. Never a general fetch proxy. */
-export type DownloadMode = "auto" | "github" | "mirror" | "custom";
+export type DownloadMode = "multi" | "auto" | "github" | "mirror" | "custom";
+export const defaultDownloadMode: DownloadMode = "multi";
 export interface DownloadSettings { download_mode?: DownloadMode; mirror_url?: string }
 type Input = { download_mode?: unknown; mirror_url?: unknown };
 const publicPrefix = "https://gh-proxy.org/";
+const backupPrefix = "https://ghfast.top/";
 const token = "/{url}";
 // Keep standalone packaging tools and unconfigured library users on the original source.
 let settings: Required<DownloadSettings> = { download_mode: "github", mirror_url: "" };
@@ -29,8 +31,9 @@ function normalizeMirror(value: unknown): string {
 }
 
 export function normalizeDownloadSettings(input: Input = {}): Required<DownloadSettings> {
-  const mode = input.download_mode === undefined ? "auto" : input.download_mode;
-  if (mode !== "auto" && mode !== "github" && mode !== "mirror" && mode !== "custom")
+  // Keep explicitly saved preferences, including the original GitHub-first "auto".
+  const mode = input.download_mode === undefined ? defaultDownloadMode : input.download_mode;
+  if (mode !== "multi" && mode !== "auto" && mode !== "github" && mode !== "mirror" && mode !== "custom")
     throw Error("请选择有效的下载源。");
   const mirror_url = normalizeMirror(input.mirror_url);
   if (mode === "custom" && !mirror_url) throw Error("请填写自定义镜像地址。");
@@ -55,6 +58,7 @@ export function downloadCandidates(source: URL): URL[] {
   const pinned = source.origin === "https://raw.githubusercontent.com" &&
     /^\/iinukami\/whalelife\/main\/market\/(?:inventories\/[a-f0-9]{64}\.json|assets\/community-icons\/[a-f0-9]{64}\.png)$/.test(source.pathname);
   if ((!release && !pinned) || /%(?:2f|5c|25|00)/i.test(source.pathname)) return [source];
+  if (mode === "multi") return [new URL(publicPrefix + source.href), new URL(backupPrefix + source.href), source];
   const target = mode !== "custom" ? publicPrefix + source.href :
     mirror_url.endsWith(token) ? mirror_url.slice(0, -token.length) + "/" + source.href : mirror_url + source.pathname;
   const alternate = new URL(target);

@@ -163,13 +163,16 @@ test("下载源独立保存并即时生效，兼容旧代理设置，错误或�
     return result;
   };
   const first = await network();
-  assert.equal(first.settings.download_mode, "auto");
+  assert.equal(first.settings.download_mode, "multi");
   assert.equal(first.settings.enabled, false);
   assert.equal(first.settings.url, "http://***@127.0.0.1:9");
-  assert.equal(candidates()[0], release.href);
-  assert.equal(candidates().length, 2);
-
-  const mode = await network({ revision: first.revision, download_mode: "mirror" });
+  const defaults = ["https://gh-proxy.org/" + release.href, "https://ghfast.top/" + release.href, release.href];
+  assert.deepEqual(candidates(), defaults);
+  const legacy = await network({ revision: first.revision, download_mode: "auto" });
+  assert.deepEqual(candidates(), [release.href, defaults[0]]);
+  const multi = await network({ revision: legacy.revision, download_mode: "multi" });
+  assert.deepEqual(candidates(), defaults);
+  const mode = await network({ revision: multi.revision, download_mode: "mirror" });
   assert.equal(mode.settings.enabled, false);
   assert.equal(candidates()[1], release.href);
   const enabled = await network({ revision: mode.revision, enabled: true, url: first.settings.url, no_proxy: ".example.net" });
@@ -199,6 +202,16 @@ test("下载源独立保存并即时生效，兼容旧代理设置，错误或�
   assert.deepEqual(candidates(), ["https://mirror.example.com/files" + release.pathname, release.href]);
   await app.close();
   const disk = JSON.parse(await readFile(file, "utf8"));
+  const before = disk.network;
+  disk.network = { download_mode: "auto" };
+  await writeFile(file, JSON.stringify(disk));
+  app = await boot(root);
+  assert.deepEqual(candidates(), [release.href, defaults[0]]);
+  const snapshot = app.modelConfig.networkSettings();
+  await app.modelConfig.setNetworkSettings(snapshot.revision, snapshot.settings);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).network.download_mode, "auto");
+  await app.close();
+  disk.network = before;
   disk.network.mirror_url = "https://fake-user:fake-pass@mirror.example.com";
   await writeFile(file, JSON.stringify(disk));
   app = await boot(root);
@@ -229,7 +242,9 @@ test("the settings panel renders the proxy switch, address fields and a connecti
   assert.match(html, /id="network-proxy-enabled"[^>]*checked/);
   assert.match(html, /id="network-proxy-url"[^>]*value="http:\/\/127\.0\.0\.1:7890"/);
   assert.match(html, /id="network-proxy-no-proxy"/);
-  assert.match(html, /<option value="auto" selected/);
+  assert.match(html, /<option value="multi" selected/);
+  assert.match(html, /gh-proxy\.org.*ghfast\.top.*GitHub/);
+  assert.match(html, /<option value="auto">GitHub 优先/);
   assert.match(html, /<option value="github"/);
   assert.match(html, /<option value="mirror"/);
   assert.match(html, /id="network-mirror-url"[^>]*hidden/);
@@ -237,6 +252,7 @@ test("the settings panel renders the proxy switch, address fields and a connecti
     expanded: true, data: { settings: { enabled: false, download_mode: "custom", mirror_url: "https://mirror.example.com/{url}" } },
   } });
   assert.match(custom, /<option value="custom" selected/);
+  assert.doesNotMatch(custom, /ghfast\.top/);
   assert.doesNotMatch(custom, /id="network-download-mode"[^>]*disabled/);
   assert.match(custom, /id="network-mirror-url"[^>]*value="https:\/\/mirror.example.com\/\{url\}"/);
   assert.doesNotMatch(custom, /id="network-mirror-url"[^>]*(?:hidden|disabled)/);

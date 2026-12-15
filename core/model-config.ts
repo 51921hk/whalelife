@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Logger } from "./logger.ts";
 import { proxyURL, timeoutSeconds, withModelResponse } from "./model-http.ts";
 import { normalizeProxyURL } from "./network-proxy.ts";
-import { normalizeDownloadSettings, type DownloadSettings } from "./download-sources.ts";
+import { defaultDownloadMode, normalizeDownloadSettings, type DownloadSettings } from "./download-sources.ts";
 import type { ModelConnection } from "./model-connection.ts";
 import type { ModelPreset } from "./plugin-api.ts";
 import { modelContextMetadata } from "./model-context.ts";
@@ -730,7 +730,7 @@ export class ModelConfig {
         throw new ModelConfigError("请填写有效的 HTTP 代理地址，例如 http://127.0.0.1:7890", 400);
       const downloads = normalizeDownloadSettings(next);
       const known = { enabled, url, no_proxy, ...downloads };
-      if (enabled || url || no_proxy || downloads.download_mode !== "auto" || downloads.mirror_url ||
+      if (enabled || url || no_proxy || downloads.download_mode !== defaultDownloadMode || downloads.mirror_url ||
           Object.keys(disk.network ?? {}).some(key => !Object.hasOwn(known, key)))
         disk.network = { ...disk.network, ...known };
       else delete disk.network;

@@ -10,11 +10,17 @@ const endpoint = "/api/network";
 const testEndpoint = "/api/network/test";
 const panelSelector = "[data-network-proxy]";
 const sources = [
-  ["auto", "自动 · GitHub 失败时使用公共加速"],
-  ["github", "仅 GitHub"],
-  ["mirror", "公共加速优先 · 失败时使用 GitHub"],
-  ["custom", "自定义镜像优先 · 失败时使用 GitHub"],
+  ["multi", "自动 · 双镜像优先（推荐）", "依次尝试 GH-Proxy（gh-proxy.org）、GHFast（ghfast.top）和 GitHub。"],
+  ["auto", "GitHub 优先", "GitHub 下载失败时使用 GH-Proxy（gh-proxy.org）。"],
+  ["mirror", "GH-Proxy 优先", "GH-Proxy（gh-proxy.org）下载失败时直接使用 GitHub。"],
+  ["github", "仅 GitHub", "只从 GitHub 下载，不使用公共加速或自定义镜像。"],
+  ["custom", "自定义镜像优先", "自定义镜像下载失败时直接使用 GitHub。"],
 ];
+
+function downloadHelp(mode) {
+  const order = sources.find(([key]) => key === mode)?.[2] ?? "";
+  return order + (mode === "github" ? "" : "镜像只接收公开下载路径。下载后仍会按 GitHub 的记录做摘要校验，模型请求和凭据不会发给镜像。");
+}
 
 export function networkSettingsContent(app) {
   const ui = app.networkSettings;
@@ -24,7 +30,7 @@ export function networkSettingsContent(app) {
   if (!ui.data) return `<div class="pref-row"><div class="pref-info"><div class="pref-description">读取中…</div></div></div>`;
   const data = ui.data;
   const settings = ui.draft ?? data.settings ?? {};
-  const mode = settings.download_mode ?? "auto";
+  const mode = settings.download_mode ?? "multi";
   const busy = ui.saving || ui.testing;
   const result = ui.result
     ? (ui.result.ok
@@ -42,7 +48,7 @@ export function networkSettingsContent(app) {
       data-mirror-field ${mode === "custom" ? "" : "hidden"} ${busy ? "disabled" : ""}>
     <small class="pref-description" id="network-mirror-help" data-mirror-field ${mode === "custom" ? "" : "hidden"}>
       填写 HTTPS 基础地址可保留原路径。若服务要求拼接完整下载链接，请在地址末尾加上 /{url}。</small>
-    <small class="pref-description" id="network-download-help">公共加速（gh-proxy.org）或自定义镜像只接收公开下载路径。下载后仍会按 GitHub 的记录做摘要校验，模型请求和凭据不会发给镜像。</small>
+    <small class="pref-description" id="network-download-help">${e(downloadHelp(mode))}</small>
   </div>
   <div class="pref-row"><div class="pref-info">
       <label class="pref-title" for="network-proxy-enabled">使用出网代理</label>
@@ -116,6 +122,7 @@ function bind(app) {
   const mode = panel.querySelector("#network-download-mode");
   mode?.addEventListener("change", () => {
     for (const field of panel.querySelectorAll("[data-mirror-field]")) field.hidden = mode.value !== "custom";
+    panel.querySelector("#network-download-help").textContent = downloadHelp(mode.value);
   });
   const readDraft = () => ({
     enabled: panel.querySelector("#network-proxy-enabled").checked,

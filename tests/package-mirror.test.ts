@@ -27,6 +27,62 @@ function configure(t: TestContext, mode = "custom") {
   t.after(() => configureDownloadSources({ download_mode: "github" }));
 }
 
+test("each new default download starts with GH-Proxy and only falls back as far as necessary", async t => {
+  configure(t, "multi");
+  const sources = ["https://gh-proxy.org/" + assetUrl, "https://ghfast.top/" + assetUrl, assetUrl];
+  const calls: string[] = [];
+  let winner = "";
+  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    calls.push(url.href);
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "manual");
+    assert.equal(url.search, "");
+    if (url.href === winner) return new Response(bytes);
+    if (url.href === sources[0]) return new Response(Buffer.alloc(bytes.length));
+    if (url.href === sources[1]) return Response.redirect("https://other.example/download");
+    return new Response(null, { status: 502 });
+  });
+  for (const index of [1, 2, 0, -1]) {
+    winner = sources[index] ?? "";
+    const root = await temporaryDirectory("whale-three-sources-");
+    if (index < 0) {
+      await assert.rejects(ensureOfficialPackage(root, asset), /502/);
+      assert.deepEqual(calls.splice(0), sources);
+      assert.deepEqual(await readdir(cache(root)), []);
+      continue;
+    }
+    await ensureOfficialPackage(root, asset);
+    await ensureOfficialPackage(root, asset);
+    assert.deepEqual(calls.splice(0), sources.slice(0, index + 1));
+    assert.deepEqual(await readFile(join(cache(root), name)), bytes);
+    assert.deepEqual(await readdir(cache(root)), [name]);
+  }
+});
+
+test("both mirrors get six seconds to start, and cancelling the second stops fallback", async t => {
+  configure(t, "multi");
+  const calls: string[] = [];
+  const sources = ["gh-proxy.org", "ghfast.top", "github.com"];
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let cancel = false;
+  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    calls.push(url.host);
+    if (cancel && url.hostname === sources[1]) throw new DOMException("cancelled", "AbortError");
+    t.mock.timers.tick(5999);
+    assert.equal(init.signal!.aborted, false);
+    t.mock.timers.tick(1);
+    init.signal!.throwIfAborted();
+    return new Response(bytes);
+  });
+  await ensureOfficialPackage(await temporaryDirectory("whale-three-sources-"), asset);
+  assert.deepEqual(calls.splice(0), sources);
+  cancel = true;
+  const root = await temporaryDirectory("whale-three-sources-");
+  await assert.rejects(ensureOfficialPackage(root, asset), /cancelled/);
+  assert.deepEqual(calls, sources.slice(0, 2));
+  assert.deepEqual(await readdir(cache(root)), []);
+});
+
 test("a failed source gets one fresh verified attempt, shared by concurrent installations", async t => {
   configure(t);
   const calls: string[] = [];

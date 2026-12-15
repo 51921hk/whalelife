@@ -116,7 +116,9 @@ async function manifestFailure(response: Response): Promise<never> {
 /** Only GitHub can pin the manifest. A mirror may deliver bytes but cannot choose a release. */
 async function mirroredManifest(request: NetworkFetch, expectedVersion?: string) {
   // Together with the original 10 s attempt, stay inside the console's 20 s check timeout.
-  const signal = AbortSignal.timeout(8_000);
+  const budget = 8_000;
+  const expires = performance.now() + budget;
+  const signal = AbortSignal.timeout(budget);
   const metadata = await request(latestAPI, {
     redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal,
     headers: { Accept: "application/vnd.github+json", "Accept-Encoding": "identity" },
@@ -139,17 +141,31 @@ async function mirroredManifest(request: NetworkFetch, expectedVersion?: string)
       !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > manifestLimit ||
       typeof asset.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(asset.digest))
     throw Error("GitHub 未提供可校验的官方更新清单");
-  const mirror = downloadCandidates(new URL(official)).find(url => url.href !== official);
-  if (!mirror) throw Error("没有可用的更新清单镜像");
-  const response = await requestAsset(mirror, signal, request);
-  if (response.status !== 200 || response.redirected) {
-    await response.body?.cancel();
-    throw Error(`获取更新清单镜像失败（HTTP ${response.status}）`);
+  // GitHub has already been tried. Split the remaining time after its API response
+  // between mirrors, checking each fresh copy against the same trusted digest.
+  const mirrors = downloadCandidates(new URL(official)).filter(url => url.href !== official);
+  for (const [index, mirror] of mirrors.entries()) {
+    signal.throwIfAborted();
+    const remaining = mirrors.length - index;
+    const slice = Math.max(1, Math.floor((expires - performance.now()) / remaining));
+    const attempt = remaining === 1 ? signal : AbortSignal.any([signal, AbortSignal.timeout(slice)]);
+    try {
+      const response = await requestAsset(mirror, attempt, request);
+      if (response.status !== 200 || response.redirected) {
+        await response.body?.cancel();
+        throw Error(`获取更新清单镜像失败（HTTP ${response.status}）`);
+      }
+      const bytes = await boundedBytes(response, asset.size, "镜像");
+      attempt.throwIfAborted();
+      if (bytes.length !== asset.size || "sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest)
+        throw Error("更新清单与 GitHub 提供的大小或 SHA-256 不符");
+      return { version, bytes };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (remaining === 1 || (error instanceof Error && error.name === "AbortError" && !attempt.aborted)) throw error;
+    }
   }
-  const bytes = await boundedBytes(response, asset.size, "镜像");
-  if (bytes.length !== asset.size || "sha256:" + createHash("sha256").update(bytes).digest("hex") !== asset.digest)
-    throw Error("更新清单与 GitHub 提供的大小或 SHA-256 不符");
-  return { version, bytes };
+  throw Error("没有可用的更新清单镜像");
 }
 
 async function readManifest(request: NetworkFetch) {
@@ -208,7 +224,7 @@ async function download(release: HostRelease, request: NetworkFetch) {
     try {
       // Only the original URL can redirect to a signed GitHub CDN location.
       const response = github ? await fetchAsset(original, signal, request) : await requestAsset(source, signal, request);
-      if (response.status !== 200) {
+      if (response.status !== 200 || response.redirected) {
         await response.body?.cancel();
         throw Error(`获取本体发行包失败（HTTP ${response.status}）`);
       }
@@ -221,6 +237,7 @@ async function download(release: HostRelease, request: NetworkFetch) {
         clearTimeout(firstByte);
         idle?.refresh();
       });
+      signal.throwIfAborted();
       if (bytes.length !== release.size || createHash("sha256").update(bytes).digest("hex") !== release.digest)
         throw Error("本体发行包大小或 SHA-256 校验失败");
       return bytes;
