@@ -407,7 +407,7 @@ const receipt = await ctx.sessions.appendContext({
 
 | 字段 | 含义 |
 | --- | --- |
-| `context_estimate` | 最新有效材料的预计输入、输出预留、总量与占比，`source: "estimate"`；容量未知时 `percent: null` |
+| `context_estimate` | 最新有效材料的预计输入、输出预留、总量与占比。`source` 仍为 `"estimate"`。可选的 `calibrated: true` 表示结合已测输入和后续变化估算。容量未知时 `percent: null` |
 | `diary` | `enabled` 表示自动生成开关。篇数、覆盖及剩余原文条数、字符数反映实际带入的日记，关闭自动生成不将这些计数清零。另有失效数、可选暂停原因和提示 |
 | `diary.progress` | `running` 表示后台整理中，`waiting` 表示等待续写，`paused` 表示暂停。无任务或旧宿主可省略 |
 | `diary.budget_used`、`diary.daily_memory_tokens` | 当日已用量（含预留）和保存的每日限额。可选的 `budget_choice_required` 提示首次开启时需由用户选择限额或不限额 |

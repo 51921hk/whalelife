@@ -35,10 +35,14 @@ export function renderContextMeter(value, compact = false) {
   const usage = value?.usage, estimate = value?.context_estimate,
     limit = value?.model?.context_window,
     percent = percentage(estimate ? estimate.percent : usage?.percent, limit),
-    source = estimate ? "当前估算" : "最近实测";
+    calibrated = estimate?.calibrated === true,
+    source = calibrated ? "实测校准" : estimate ? "当前估算" : "最近实测";
+  const projection = estimate && `${calibrated ? "预计输入" : "当前估算：输入"} ${number(estimate.input_tokens)} + 预留输出 ${number(estimate.reserved_output_tokens)}`;
+  const basis = calibrated ? "以上次实测输入校准普通文本对话，新增消息和其他变化按估算计入。工具续轮、图片和临时资料不用于校准。" : "";
   const metrics = requestMetrics(usage);
   const measured = usage
     ? `最近请求实测：输入 ${number(usage.input_tokens)} + 输出 ${number(usage.output_tokens)} = ${number(usage.used_tokens)} tokens；${new Date(usage.measured_at).toLocaleString()}${usage.settings_changed ? "；设置已变更" : ""}`
+    : calibrated ? "最近请求的实测明细暂不可用。"
     : "尚无此模型和人格的实测记录；下一次对话后显示服务返回的 token 用量。";
   if (compact) {
     const label = !value
@@ -47,13 +51,13 @@ export function renderContextMeter(value, compact = false) {
         ? value.error
         : `上下文 ${percent || (limit ? "未统计" : "容量未知")} · ${source} · ${metrics.compact}${usage?.settings_changed ? " · 设置已变更" : ""}`;
     const detail = estimate
-      ? `当前估算：输入 ${number(estimate.input_tokens)} + 预留输出 ${number(estimate.reserved_output_tokens)} tokens。${measured}`
+      ? `${projection} tokens。${basis}${measured}`
       : `${measured}${usage && percent ? `；${number(usage.used_tokens)} / ${number(limit)} tokens · ${percent}` : ""}`;
     return `<div class="chat-context-compact"><span title="${e(`${detail} ${metrics.cacheDetail}${metrics.costDetail}${metrics.scope}`)}">${e(label)}</span>${value && !value.error && !limit ? '<a href="#models">填写模型容量</a>' : '<a href="#memory">会话与上下文设置</a>'}</div>`;
   }
   if (!value) return '<p class="muted">正在读取上下文统计…</p>';
   if (value.error) return `<p class="muted">${e(value.error)}</p>`;
-  return `<div class="context-meter"><div class="row"><strong>${percent || (limit ? "暂无占用统计" : "上下文容量未知")} · ${source}</strong><div class="spacer"></div><span>${e(value.model?.name || "当前模型")} · ${limit ? number(limit) + " tokens" : "上限未提供"}</span></div>${percent ? `<progress max="100" value="${Math.max(0, Math.min(100, estimate ? estimate.percent : usage.percent))}" aria-label="上下文${source}占用">${percent}</progress>` : ""}${estimate ? `<p>当前估算：输入 ${number(estimate.input_tokens)} + 预留输出 ${number(estimate.reserved_output_tokens)} = ${number(estimate.total_tokens)} tokens。包含已保存上下文；新输入与工具结果会继续增加占用。</p>` : ""}<p>${e(measured)}${!limit ? ' <a href="#models">填写模型上下文上限</a>后才能计算占比和判断压缩时机。' : ""}</p><p>${e(metrics.cacheDetail)} ${e(metrics.costDetail)}</p><p>${e(metrics.scope)}</p></div>`;
+  return `<div class="context-meter"><div class="row"><strong>${percent || (limit ? "暂无占用统计" : "上下文容量未知")} · ${source}</strong><div class="spacer"></div><span>${e(value.model?.name || "当前模型")} · ${limit ? number(limit) + " tokens" : "上限未提供"}</span></div>${percent ? `<progress max="100" value="${Math.max(0, Math.min(100, estimate ? estimate.percent : usage.percent))}" aria-label="上下文${source}占用">${percent}</progress>` : ""}${estimate ? `<p>${projection} = ${number(estimate.total_tokens)} tokens。${basis || "包含已保存上下文；新输入与工具结果会继续增加占用。"}</p>` : ""}<p>${e(measured)}${!limit ? ' <a href="#models">填写模型上下文上限</a>后才能计算占比和判断压缩时机。' : ""}</p><p>${e(metrics.cacheDetail)} ${e(metrics.costDetail)}</p><p>${e(metrics.scope)}</p></div>`;
 }
 function renderDiarySettings(p, diary) {
   return `<div class="row context-options">

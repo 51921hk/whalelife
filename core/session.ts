@@ -32,6 +32,7 @@ import type { TurnInput, TurnMessage } from "./turn-input.ts";
 import { resolveModelContext } from "./model-context.ts";
 import { diaryContext, waitingForDiaryHistory, type DiaryContext } from "./memory-diary.ts";
 import { diaryConnection, DiaryRunner } from "./diary-runner.ts";
+import { calibrationKey, captureSample, contextCalibration, type ContextSample } from "./context-calibration.ts";
 import { contextFrame, fittingDiaryPrefix, historyEntry, recalledMaterial, sessionContextLayout } from "./context-material.ts";
 import {
   contextPolicy,
@@ -72,7 +73,8 @@ export class Sessions {
     this.services = services;
     this.contextProviders = new SessionContextProviders(config.plugin_runtime?.callTimeoutMs);
     this.diaries = new DiaryRunner(services, async (id, job, signal) => {
-      const view = await this.measureContext(id, signal, { persona: job.persona }, job.tail);
+      const view = await this.measureContext(id, signal, { persona: job.persona, timezone: job.timezone,
+        ...(job.includeTools === undefined ? {} : { permission: job.includeTools ? "ask" : "off" }) }, job.tail);
       return { ...view, total: view.status.context_estimate.total_tokens };
     }, id => this.memoryMaintenance || this.blockedSessions.has(id));
   }
@@ -209,17 +211,23 @@ export class Sessions {
       short: legacy && policy.include_summary ? short.text : "", shortSource: short.checkpoint,
       diaries: diaryApplied ? diary.entries : [] };
     const previewRows = legacy ? historyTail(selected.map(historyEntry), policy.budget_tokens, estimateTokens, 0, zone, reference).rows : selected.map(historyEntry);
+    const layout = sessionContextLayout(p.provider, legacy, policy.history_enabled);
     const preview = contextFrame(materials, previewRows, reference,
-      timeContext(zone, previewAt, policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false));
-    const estimatedInput = estimatedRequestTokens(preview.messages, toolList, p.provider.reasoning_language);
+      timeContext(zone, previewAt, policy.history_enabled ? history : []), layout);
+    const calibration = !legacy && policy.history_enabled ? contextCalibration(
+      calibrationKey(p.provider, p.revision, scope, zone, layout, reference, toolList),
+      window.short, diary, zone, reference) : undefined;
+    const localInput = estimatedRequestTokens(preview.messages, toolList, p.provider.reasoning_language);
+    const estimatedInput = calibration?.input(localInput) ?? localInput;
     const reservedOutput = this.outputReserve(p.provider, legacy);
     // Even removing every complete exchange from the original range cannot
     // shrink a later message, an unfinished question or the fixed materials.
     const removable = planningTail ? fittingDiaryPrefix(
       selected.slice(0, selected.findIndex(row => row.id === planningTail) + 1), () => true).length : 0;
-    const fixed = planningTail ? estimatedRequestTokens(contextFrame(materials, previewRows.slice(removable), reference,
-      timeContext(zone, previewAt, policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false)).messages,
-      toolList, p.provider.reasoning_language) + reservedOutput : 0;
+    const fixedInput = planningTail ? estimatedRequestTokens(contextFrame(materials, previewRows.slice(removable), reference,
+      timeContext(zone, previewAt, policy.history_enabled ? history : []), layout).messages,
+      toolList, p.provider.reasoning_language) : 0;
+    const fixed = fixedInput + reservedOutput;
     const currentJob = state?.diary_job?.scope === scope ? state.diary_job : undefined;
     const progress: "paused" | "running" | "waiting" | undefined = diary.paused ? "paused" :
       this.diaries.busy(id) && (!state?.diary_job || currentJob) ? "running" :
@@ -233,7 +241,7 @@ export class Sessions {
       policy,
       context_estimate: { input_tokens: estimatedInput, reserved_output_tokens: reservedOutput,
         total_tokens: estimatedInput + reservedOutput, percent: limit.tokens ? (estimatedInput + reservedOutput) / limit.tokens * 100 : null,
-        source: "estimate" as const },
+        source: "estimate" as const, ...(calibration ? { calibrated: true } : {}) },
       diary: { count: diaryApplied ? diary.entries.length : 0, covered_messages: diaryApplied ? window.short.length - diary.remaining.length : 0,
         remaining_messages: selected.length, chars: diaryApplied ? diary.entries.reduce((sum, entry) => sum + Array.from(entry.text).length, 0) : 0,
         invalid: diary.invalid, enabled: !!policy.diary_enabled, ...(diary.paused ? { paused: diary.paused } : {}),
@@ -277,7 +285,7 @@ export class Sessions {
     };
     signal.throwIfAborted();
     return { status, policy, state, scope, diary, reference, zone, provider: p.provider, limit: limit.tokens,
-      reserve: reservedOutput, fixed };
+      reserve: reservedOutput, fixed, historyCost: calibration?.history };
   }
   async updateContext(id: string, input: any, budget?: { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean }) {
     safeId(id);
@@ -655,8 +663,15 @@ export class Sessions {
         return frame;
       };
       const assembled = (rows = recent, compressed = shortSummary) => assemble(rows, compressed).messages;
-      const requestTokens = (messages: ChatMessage[], tools = toolList) =>
-        estimatedRequestTokens(messages, tools, p.provider.reasoning_language);
+      const sampleKey = !legacy && !transient && !task && !isolated && policy.history_enabled
+        ? calibrationKey(p.provider, p.revision, scope, zone, layout, historyReference, toolList) : undefined;
+      const readCalibration = () => sampleKey
+        ? contextCalibration(sampleKey, shortRows, diary, zone, historyReference) : undefined;
+      let calibration = readCalibration();
+      const requestTokens = (messages: ChatMessage[], tools = toolList) => {
+        const raw = estimatedRequestTokens(messages, tools, p.provider.reasoning_language);
+        return calibration?.input(raw) ?? raw;
+      };
       const capacity = (compressed = shortSummary) => Math.min(
         budget - estimateTokens(summary + compressed + (summary ? originNote(summaryOrigin) + summaryTime(summaryOrigin, zone) : "") +
           (compressed ? originNote(short.checkpoint) + summaryTime(short.checkpoint, zone) : "") + facts.join("\n") + JSON.stringify(snippets)),
@@ -680,23 +695,32 @@ export class Sessions {
         recentTokens = tail(recent, Infinity).tokens;
       }
       let memoryNotice: string | undefined;
+      let afterReply: ((sample: ContextSample | undefined, temporary: boolean) => void) | undefined;
       if (!legacy && diaryEnabled && engine) {
-        const inputTokens = requestTokens(assembled());
+        const localInput = estimatedRequestTokens(assembled(), toolList, p.provider.reasoning_language);
+        const inputTokens = calibration?.input(localInput) ?? localInput;
         const tailId = diary.remaining.at(-1)?.id;
         if (!limit.tokens) memoryNotice = "模型未提供上下文容量，请在模型服务中填写上限；本轮未自动压缩。";
         else if (diary.paused) memoryNotice = "日记整理已暂停：" + diary.paused.reason;
-        else if (memoryState.diary_job?.scope === scope ||
-            inputTokens + reserve >= limit.tokens * policy.compression_trigger_percent! / 100) {
+        else {
+          const threshold = limit.tokens * policy.compression_trigger_percent! / 100;
           if (memoryState.diary_job && !memoryState.diary_failures?.[memoryState.diary_job.scope]) {
-            if (memoryState.diary_job.phase !== "budget" ||
-                memoryState.diary_job.waitDay !== new Date().toISOString().slice(0, 10))
+            if (memoryState.diary_job.scope === scope && (memoryState.diary_job.phase !== "budget" ||
+                memoryState.diary_job.waitDay !== new Date().toISOString().slice(0, 10)))
               this.diaries.start(id);
           } else if (inputTokens - requestBudget > remainingMemoryTokens(memoryState)) {
             memoryNotice = "今日剩余整理额度不足以腾出本轮所需空间，未发起本次日记请求。";
           } else if (typeof tailId === "string" && (inputTokens > requestBudget ||
               !waitingForDiaryHistory(shortRows, diary.lastHistoryId, limit.tokens))) {
-            this.diaries.start(id, { scope, persona: p.id, connection: diaryConnection(p.provider),
-              tail: tailId, phase: "ready" });
+            const start = () => this.diaries.start(id, { scope, persona: p.id, connection: diaryConnection(p.provider),
+              tail: tailId, phase: "ready", includeTools: session.permission !== "off", timezone: zone });
+            // Only an already-full request needs space before it can obtain a measurement.
+            // Otherwise wait for the ordinary first model call before incurring a diary charge.
+            if (inputTokens > requestBudget) start();
+            else afterReply = (sample, temporary) => {
+              const observed = sample?.input ?? (temporary ? inputTokens : localInput);
+              if (observed + reserve >= threshold) start();
+            };
           }
           // Normal requests use their immutable history snapshot immediately. Only
           // an already-full window may briefly wait for space, never a long generation.
@@ -708,6 +732,7 @@ export class Sessions {
             signal.throwIfAborted();
             diary = await diaryContext(engine, id, scope, shortRows);
             recent = diary.remaining.map(historyEntry);
+            calibration = readCalibration();
             memoryNotice ??= diary.paused?.reason ?? (this.diaries.busy(id) ? "后台正在整理日记，请稍后继续。" :
               "请检查日记整理进度和今日剩余额度。");
           }
@@ -766,6 +791,8 @@ export class Sessions {
       let literalExample = requestsProtocolExample(text);
       const offeredNames = new Set<string>(toolList.map((item: any) => item.function.name));
       let measured: any = null;
+      let sample: ContextSample | undefined;
+      let temporaryPrompt = channelPictures.length > 0;
       let toolsAfterWriteRejection: any[] | undefined;
       const executedToolIds = new Set<string>();
       const mediaSignals: AbortSignal[] = [];
@@ -835,6 +862,10 @@ export class Sessions {
         diagnostics?.event("context.change", { operation: "refresh", source: "clock", after: requestTime, round: turn.round });
         const stream = activeTools.length && !literalExample ? new ToolProtocolStream(onChunk) : undefined;
         const showReasoning = !transient && !turn.transient && !isolated && !channelPictures.length;
+        // Mark image requests before sending. A provider may reject the first
+        // attempt and continue with a temporary caption instead of a reply.
+        if (round === 0 && sampleKey)
+          temporaryPrompt = !!reference || !!channelPictures.length || messages.at(-1)?.content !== currentText;
         let reply;
         try {
           reply = await llm.chat({
@@ -878,6 +909,11 @@ export class Sessions {
         await execution?.write("model_result", { round: turn.round, elapsed_ms: Date.now() - modelStarted,
           usage: reply.usage, tool_calls: reply.toolCalls.length, final_reply: !reply.toolCalls.length });
         measured = requestUsage(reply.usage, p.provider, limit.tokens);
+        // Later calls can include ephemeral tool output and reasoning. The public
+        // usage counter still reports the final call, independently of calibration.
+        if (round === 0 && sampleKey && !temporaryPrompt && reply.usage?.prompt_tokens)
+          sample = captureSample(sampleKey, shortRows, userRow, diary,
+            estimatedRequestTokens(messages, activeTools, p.provider.reasoning_language), reply.usage.prompt_tokens);
         if (contextScope && measured) measured.context_scope = contextScope;
         if (engine) await engine.usage(id, "chat", reply.usage);
         requestSignal.throwIfAborted();
@@ -1014,6 +1050,9 @@ export class Sessions {
         }
       }
       if (!final) throw new EmptyModelResponseError(undefined);
+      // Attachments and optional references expire with the request. Carry
+      // only a previously validated text baseline across that turn.
+      const baseline = temporaryPrompt ? calibration?.sample : sample;
       await memory.appendEvent({
         type: "message",
         ...source,
@@ -1027,9 +1066,11 @@ export class Sessions {
         ...(transient && turn.transient ? { transient: true } : {}),
         ...context,
         request_usage: measured,
+        ...(baseline ? { context_sample: baseline } : {}),
         memory_revision: memoryRevision,
         ...(memoryNotice ? { memory_notice: memoryNotice } : {}),
       });
+      afterReply?.(sample, temporaryPrompt);
       if (!task && legacy && engine && !shortAttempted) {
         const currentRows = (await engine.contextRows(id)).filter(isContextHistoryRow);
         await consolidateLong({ services: this.services, id, key: summaryId,

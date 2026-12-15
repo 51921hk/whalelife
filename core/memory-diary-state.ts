@@ -18,6 +18,8 @@ export type DiaryJob = {
   phase: "ready" | "sending" | "budget";
   waitDay?: string;
   maxInputTokens?: number;
+  includeTools?: boolean;
+  timezone?: string;
 };
 export type DiaryEntry = {
   version: 1;
@@ -90,6 +92,8 @@ export function validateDiaryState(state: any) {
     if (!job || typeof job !== "object" || typeof job.persona !== "string" || !job.persona.trim() ||
         typeof job.connection !== "string" || !/^[a-f0-9]{64}$/.test(job.connection) ||
         !safe(job.tail) || !["ready", "sending", "budget"].includes(job.phase) ||
+        (job.includeTools !== undefined && typeof job.includeTools !== "boolean") ||
+        (job.timezone !== undefined && (typeof job.timezone !== "string" || job.timezone.length > 100)) ||
         (job.phase === "budget" && (typeof job.waitDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(job.waitDay))) ||
         (job.maxInputTokens !== undefined && (!Number.isSafeInteger(job.maxInputTokens) || job.maxInputTokens <= 0)))
       throw Error("日记整理进度损坏");

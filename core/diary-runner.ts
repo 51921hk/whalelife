@@ -15,6 +15,7 @@ type Snapshot = {
   diary: DiaryContext; scope: string; zone: string; reference: boolean;
   policy: ContextPolicy; state: Awaited<ReturnType<MemoryEngine["state"]>>;
   provider: any; limit: number | null; total: number; reserve: number; fixed: number;
+  historyCost?: (local: number) => number;
 };
 export const diaryConnection = (provider: any) => createHash("sha256").update(JSON.stringify([
   provider.id, provider.base_url, provider.model_id, provider.model,
@@ -138,7 +139,10 @@ export class DiaryRunner {
           timezone: zone, provider, limit, requestBudget: Math.max(1, limit - reserve),
           remaining: available, reduction: total - target, reasoningLanguage: provider.reasoning_language,
           maxInputTokens: job.maxInputTokens,
-          cost: rows => estimateTokens(JSON.stringify(renderHistory(rows.map(historyEntry), zone, reference))) });
+          cost: rows => {
+            const local = estimateTokens(JSON.stringify(renderHistory(rows.map(historyEntry), zone, reference)));
+            return snapshot.historyCost?.(local) ?? local;
+          } });
         if (!batch.rows.length) {
           if (batch.budgetLimited) await waitForBudget(job);
           else await engine.pauseDiary(id, scope, batch.reason ?? "没有可安全整理的完整对话。");
