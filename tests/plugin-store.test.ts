@@ -181,7 +181,8 @@ test("a failed public refresh keeps the verified local list and permits a later 
     if (target === "/market/catalog.json") { localReads++; return Response.json(bundled); }
     // 商店目录改由本机 /api/market-catalog 转发，浏览器不再直连 GitHub。
     assert.equal(target, "/api/market-catalog");
-    assert.equal(init.credentials, "omit");
+    // 同源接口需要登录态：必须带 Cookie，否则接口 401、页面静默退回内置目录。
+    assert.equal(init.credentials, "same-origin");
     assert.equal(init.referrerPolicy, "no-referrer");
     assert.equal(init.redirect, "error");
     remoteReads++;
