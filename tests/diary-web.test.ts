@@ -80,6 +80,37 @@ test("explicit draft discovery refreshes context metadata without applying draft
   assert.equal(f.requests.length, 0);
 });
 
+test("diary truncation retry is a session-only boolean and defaults to the original policy shape", async t => {
+  const f = await fixture(t);
+  const read = async () => (await (await f.get("/api/session/context?id=one")).json()).policy;
+  const original = await read();
+  assert.equal(Object.hasOwn(original, "diary_retry_on_length"), false);
+  const save = (value: unknown) => f.post("/api/session/context", { id: "one",
+    context: { ...original, diary_retry_on_length: value } });
+  for (const invalid of ["true", "false", 1, 0, null]) {
+    const response = await save(invalid);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /重试.*布尔值/);
+  }
+  assert.deepEqual(await read(), original);
+  await f.app.memory.saveSessionMeta("one", { context: { ...original, diary_retry_on_length: "true" } });
+  assert.deepEqual(await read(), original, "malformed persisted values cannot authorize a retry");
+  assert.equal((await save(true)).status, 200);
+  assert.deepEqual(await read(), { ...original, diary_retry_on_length: true });
+  const disabled = await f.post("/api/session/context", { id: "one",
+    context: { ...original, diary_enabled: false, diary_retry_on_length: true } });
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(await read(), { ...original, memory_mode: "full", diary_enabled: false, diary_retry_on_length: true });
+  await f.app.memory.saveSessionMeta("two", { context: { diary_enabled: true } });
+  const other = await (await f.get("/api/session/context?id=two")).json();
+  assert.equal(other.policy.diary_retry_on_length, undefined);
+  assert.equal((await save(false)).status, 200);
+  assert.deepEqual(await read(), original);
+  assert.equal((await save(true)).status, 200);
+  assert.deepEqual((await setDiaryGeneration(f, true)).policy, original, "omission by an old client disables retries");
+  assert.equal(f.requests.length, 0);
+});
+
 test("diary HTTP views and explicit resume enforce authentication, origin, session guards and current scope", async t => {
   const f = await fixture(t);
   for (const path of ["/api/memory/summaries", "/api/memory/summary?id=synthetic", "/api/session/context?id=one"])

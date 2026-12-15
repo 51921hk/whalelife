@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Memory } from "../core/memory.ts";
-import { MemoryEngine } from "../core/memory-engine.ts";
+import { MemoryEngine, estimateTokens, remainingMemoryTokens } from "../core/memory-engine.ts";
+import { planDiaryBatch, waitingForDiaryHistory } from "../core/memory-diary.ts";
 import { Sessions } from "../core/session.ts";
 import { contextPolicy, validateContext } from "../core/session-context.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
@@ -18,6 +19,9 @@ test("maintenance capacity fits complete exchanges without splitting an oversize
   assert.deepEqual(fittingDiaryPrefix(rows, candidate => candidate.length <= 5), rows.slice(0, 4));
   assert.deepEqual(fittingDiaryPrefix(rows, candidate => candidate.length < 2), []);
   assert.deepEqual(fittingDiaryPrefix(rows, () => true), rows);
+  const additions = [{ role: "user" }, ...rows];
+  assert.deepEqual(fittingDiaryPrefix(additions, part => part.length <= 2), []);
+  assert.deepEqual(fittingDiaryPrefix(additions, part => part.length <= 4), additions.slice(0, 3));
 });
 
 async function fixture(t: TestContext, enabled = false, limit = 30000, cached = false) {
@@ -49,8 +53,102 @@ async function fixture(t: TestContext, enabled = false, limit = 30000, cached = 
     for (let i = 0; i < count; i++) await memory.appendEvent({ session: "one", type: "message", role: i % 2 ? "assistant" : "user",
       text: `原文编号${i}：暗号蓝帆5921。` + "风".repeat(size), ts: new Date(Date.now() - 30 * 86400000 + i * 1000).toISOString() });
   };
-  return { sessions, memory, engine, config, calls, seed, diaryText: (value: string) => { diaryText = value; } };
+  return { root, services, sessions, memory, engine, config, calls, seed, diaryText: (value: string) => { diaryText = value; } };
 }
+
+test("large windows cap a diary by both the serialized input and the available daily balance", () => {
+  const rows = Array.from({ length: 332 }, (_, i) => ({ id: "row_" + i, type: "message",
+    role: i % 2 ? "assistant" : "user", text: "合成原文".repeat(60), ts: "2026-11-01T00:00:00Z" }));
+  for (const limit of [128000, 1048576]) {
+    const options = { rows, limit, requestBudget: limit - 2048, reduction: limit * 0.3,
+      scope: "session", timezone: "Asia/Shanghai", cost: (part: any[]) => estimateTokens(JSON.stringify(part)) };
+    const large = planDiaryBatch({ ...options, remaining: 1000000 });
+    const daily = planDiaryBatch({ ...options, remaining: 20000 });
+    const reduced = planDiaryBatch({ ...options, remaining: 9000 });
+    assert.equal(large.outputTokens, 8192);
+    assert.ok(large.rows.length < rows.length);
+    assert.ok(large.rows.length > daily.rows.length && daily.rows.length > reduced.rows.length);
+    for (const batch of [large, daily, reduced]) {
+      assert.ok(batch.rows.length > 0);
+      assert.equal(batch.rows.length % 2, 0);
+      assert.deepEqual(batch.rows, rows.slice(0, batch.rows.length));
+    }
+    assert.equal(planDiaryBatch({ ...options, remaining: 0 }).rows.length, 0);
+    assert.equal(planDiaryBatch({ ...options, remaining: 900 }).rows.length, 0);
+  }
+  assert.equal(remainingMemoryTokens({ settings: {}, daily: { day: "2000-01-01", reserved: 19999 } }), 20000);
+  assert.equal(waitingForDiaryHistory(rows, "missing", 1048576), false);
+});
+
+test("1M window with 331 old messages: daily allowance, restart, no per-chat charging, then a disjoint next batch", async t => {
+  const f = await fixture(t, true, 1048576, true);
+  await f.engine.settings("one", { ...(await f.engine.state("one")).settings, daily_memory_tokens: 20000 }, []);
+  await f.seed(331, 1760);
+  const original = await f.memory.readSession("one");
+  const firstReply = "本轮问题不会被整理";
+  await f.sessions.chat("one", firstReply, () => {});
+  const requests = () => f.calls.filter(c => c.max_tokens);
+  assert.equal(requests().length, 1);
+  const initial = requests()[0], records = JSON.parse(initial.messages[1].content).records;
+  assert.ok(estimateTokens(JSON.stringify(initial.messages)) + initial.max_tokens <= 20000);
+  assert.ok(records.length >= 2 && records.length < 331);
+  assert.equal(records.length % 2, 0);
+  assert.ok(!JSON.stringify(initial).includes(firstReply));
+  const first = (await f.engine.state("one")).diaries[0];
+  assert.deepEqual(first.source_ids, original.slice(0, records.length).map(r => r.id));
+  assert.equal(first.history_tail_id, original.at(-1).id);
+  assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! >= 80);
+  const engine = new MemoryEngine(f.memory);
+  const restarted = new Sessions(f.root, f.config, { ...f.services, memoryEngine: engine });
+  t.after(() => restarted.close());
+  for (const text of ["接着聊", "换个话题", "好"]) await restarted.chat("one", text, () => {});
+  assert.equal(requests().length, 1);
+  await f.seed(2, 1800);
+  await restarted.chat("one", "已经有足够新内容", () => {});
+  assert.equal(requests().length, 2);
+  const state = await engine.state("one");
+  assert.equal(state.diaries.length, 2);
+  assert.equal(state.usage.memory.requests, 2);
+  assert.equal(state.diaries[1].source_ids[0], original[records.length].id);
+  assert.equal(new Set(state.diaries.flatMap(d => d.source_ids)).size, state.diaries.reduce((sum, d) => sum + d.source_ids.length, 0));
+  assert.deepEqual((await f.memory.readSession("one")).slice(0, original.length), original);
+});
+
+test("automatic diary respects the session retry switch and never reruns chat", async t => {
+  const f = await fixture(t, true, 128000);
+  await f.seed(60, 1200);
+  await f.sessions.updateContext("one", { ...contextPolicy(f.config.memory), diary_retry_on_length: true });
+  const run = f.services.llm.chat;
+  let generation = 0;
+  f.services.llm.chat = async (request: any) => {
+    const result = await run(request);
+    return request.max_tokens && ++generation === 1 ? { ...result, finish_reason: "length" } : result;
+  };
+  await f.sessions.chat("one", "正在问的问题", () => {});
+  const requests = f.calls.filter(c => c.max_tokens);
+  assert.equal(requests.length, 2);
+  assert.equal(f.calls.length, 3);
+  const [before, after] = requests.map(req => JSON.parse(req.messages[1].content).records);
+  assert.ok(after.length > 0 && after.length < before.length);
+  assert.deepEqual(after, before.slice(0, after.length));
+  const state = await f.engine.state("one");
+  assert.equal(state.diaries.length, 1);
+  assert.deepEqual(state.diaries[0].source_ids, after.map((x: any) => x.id));
+  assert.ok(JSON.stringify(f.calls.at(-1)).includes(before[after.length].text));
+  assert.equal(state.usage.memory.requests, 2);
+  assert.equal(state.usage.chat.requests, 1);
+});
+
+test("no paid diary request when removing the entire affordable prefix cannot unblock chat", async t => {
+  const f = await fixture(t, true, 128000);
+  await f.seed(80, 1500);
+  await assert.rejects(f.sessions.chat("one", "保留这次输入", () => {}), /未发起本次日记请求/);
+  const state = await f.engine.state("one");
+  assert.equal(f.calls.length, 0);
+  assert.equal(state.usage.memory.requests, 0);
+  assert.deepEqual(state.diary_failures, {});
+  assert.equal((await f.memory.readSession("one")).at(-1).text, "保留这次输入");
+});
 
 test("automatic diary defaults off; new switch overrides legacy fields while old clients remain compatible", () => {
   assert.equal(contextPolicy({}).memory_mode, "full");

@@ -56,7 +56,25 @@ export function renderContextMeter(value, compact = false) {
   return `<div class="context-meter"><div class="row"><strong>${percent || (limit ? "暂无占用统计" : "上下文容量未知")} · ${source}</strong><div class="spacer"></div><span>${e(value.model?.name || "当前模型")} · ${limit ? number(limit) + " tokens" : "上限未提供"}</span></div>${percent ? `<progress max="100" value="${Math.max(0, Math.min(100, estimate ? estimate.percent : usage.percent))}" aria-label="上下文${source}占用">${percent}</progress>` : ""}${estimate ? `<p>当前估算：输入 ${number(estimate.input_tokens)} + 预留输出 ${number(estimate.reserved_output_tokens)} = ${number(estimate.total_tokens)} tokens。包含已保存上下文；新输入与工具结果会继续增加占用。</p>` : ""}<p>${e(measured)}${!limit ? ' <a href="#models">填写模型上下文上限</a>后才能计算占比和判断压缩时机。' : ""}</p><p>${e(metrics.cacheDetail)} ${e(metrics.costDetail)}</p><p>${e(metrics.scope)}</p></div>`;
 }
 function renderDiarySettings(p) {
-  return `<div class="row context-options"><label><input id="context-diary-enabled" type="checkbox" name="diary_enabled" ${diaryEnabled(p) ? "checked" : ""}>自动整理为日记</label><small>默认关闭。只控制后续生成；已有有效日记仍按历史范围用于上下文。</small></div><p class="muted">上下文保留有效日记与尚未覆盖的原文；没有日记时带入完整有效历史。开启自动整理后，占用达到触发比例时，将较早的原始对话写成一篇新日记，保留近期原文。已有日记按篇追加，不重新总结；原始档案始终保留。超出模型容量时会明确提示。</p><div data-diary-settings ${diaryEnabled(p) ? "" : "hidden"}><div class="context-fields"><label>开始整理的占用比例（%）<input name="compression_trigger_percent" type="number" required min="10" max="95" step="1" value="${e(p.compression_trigger_percent ?? 80)}"></label><label>整理后的目标占用比例（%）<input name="compression_target_percent" type="number" required min="5" max="94" step="1" value="${e(p.compression_target_percent ?? 50)}"></label></div><div class="row"><button class="btn small" type="button" data-diary-defaults>恢复推荐值 80% / 50%</button><small>目标比例须低于触发比例。修改后点击保存才生效。</small></div></div>`;
+  return `<div class="row context-options">
+    <label><input id="context-diary-enabled" type="checkbox" name="diary_enabled" ${diaryEnabled(p) ? "checked" : ""}>自动整理为日记</label>
+    <small>默认关闭。只控制后续生成。已有有效日记仍按历史范围用于上下文。</small>
+  </div>
+  <p class="muted">上下文保留有效日记与尚未覆盖的原文。没有日记时带入完整有效历史。已有日记按篇追加，不重新总结。原始档案始终保留，超出模型容量时会明确提示。</p>
+  <div data-diary-settings ${diaryEnabled(p) ? "" : "hidden"}>
+    <div class="context-fields">
+      <label>开始整理的占用比例（%）<input name="compression_trigger_percent" type="number" required min="10" max="95" step="1" value="${e(p.compression_trigger_percent ?? 80)}"></label>
+      <label>整理后的目标占用比例（%）<input name="compression_target_percent" type="number" required min="5" max="94" step="1" value="${e(p.compression_target_percent ?? 50)}"></label>
+    </div>
+    <div class="row context-options">
+      <button class="btn small" type="button" data-diary-defaults>恢复推荐值 80% / 50%</button>
+      <small>目标比例须低于触发比例。达到触发比例后，系统按剩余额度分批整理较早的对话，一次不一定能达到目标。</small>
+    </div>
+    <div class="row context-options">
+      <label><input type="checkbox" aria-describedby="context-diary-retry-hint" name="diary_retry_on_length" ${p.diary_retry_on_length === true ? "checked" : ""}>日记截断后缩小范围重试一次</label>
+      <small id="context-diary-retry-hint">默认关闭。仅当服务明确报告输出截断且今日整理额度足够时才重试，会产生额外的 token 费用。</small>
+    </div>
+  </div>`;
 }
 function renderDiaryState(current) {
   const diary = current?.diary;
@@ -124,6 +142,7 @@ export function bindContextSettings(app, reload) {
           include_facts: data.has("include_facts"),
           history_scope: data.get("history_scope"),
           diary_enabled: data.has("diary_enabled"),
+          ...(data.has("diary_retry_on_length") ? { diary_retry_on_length: true } : {}),
           compression_trigger_percent: Number(data.get("compression_trigger_percent") ?? 80),
           compression_target_percent: Number(data.get("compression_target_percent") ?? 50),
         };

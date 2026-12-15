@@ -19,6 +19,12 @@ import { diaryRowInScope, validateDiaryEntry, validateDiaryScope, validateDiaryS
 
 export const charCount = (text: string) => Array.from(text).length;
 export const MAX_DAILY_MEMORY_TOKENS = 10000000;
+/** Planning snapshot only. reserveMemoryRequest still arbitrates concurrent writers. */
+export function remainingMemoryTokens(state?: { settings: { daily_memory_tokens?: number }; daily?: { day: string; reserved: number } }) {
+  const day = new Date().toISOString().slice(0, 10);
+  return Math.max(0, (state?.settings.daily_memory_tokens ?? 20000) -
+    (state?.daily?.day === day ? state.daily.reserved : 0));
+}
 export type MemoryReservation = Readonly<{ id: string; day: string; reserved: number }>;
 type SearchOptions = {
   manual?: boolean;

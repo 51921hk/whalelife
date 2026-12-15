@@ -201,6 +201,8 @@ export type SessionContextProvider = (input: SessionContextInput) =>
 export interface ContextPolicy {
   /** Enables future automatic diary generation; disabling keeps valid saved diaries in history. */
   diary_enabled?: boolean;
+  /** One smaller retry when the service reports output truncation and the session budget allows it. Off by default. */
+  diary_retry_on_length?: boolean;
   /** Compatibility alias; new clients use diary_enabled. */
   memory_mode?: "full" | "diary" | "legacy";
   compression_trigger_percent?: number;

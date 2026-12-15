@@ -21,7 +21,7 @@ import { taskReference, type TransientTaskSnapshot } from "./session-task.ts";
 import { timezone, timeContext, timeLabel, messageTime, summaryTime, TIME_GUIDANCE } from "./time.ts";
 import { safeId } from "./memory.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { estimateTokens } from "./memory-engine.ts";
+import { estimateTokens, remainingMemoryTokens } from "./memory-engine.ts";
 import type { ChannelRoute } from "./channels.ts";
 import { shortSummaryKey, shortContext, compressShort, consolidateLong, shouldDeferShortToLong } from "./memory-lifecycle.ts";
 import { attribution, historyTail, originNote, originOf, renderHistory, speakerOf, speakerText } from "./provenance.ts";
@@ -30,8 +30,8 @@ import { SessionQueue, type QueuePolicy } from "./session-queue.ts";
 import { TRANSIENT_REPLY, type ToolTurn } from "./tool-retention.ts";
 import type { TurnInput, TurnMessage } from "./turn-input.ts";
 import { resolveModelContext } from "./model-context.ts";
-import { diaryContext, diaryRequestPlan, writeDiary } from "./memory-diary.ts";
-import { contextFrame, diaryPrefix, fittingDiaryPrefix, historyEntry, recalledMaterial, sessionContextLayout } from "./context-material.ts";
+import { diaryContext, planDiaryBatch, waitingForDiaryHistory, writeDiary, type DiaryContext } from "./memory-diary.ts";
+import { contextFrame, historyEntry, recalledMaterial, sessionContextLayout } from "./context-material.ts";
 import {
   contextPolicy,
   validateContext,
@@ -216,8 +216,7 @@ export class Sessions {
         remaining_messages: selected.length, chars: diaryApplied ? diary.entries.reduce((sum, entry) => sum + Array.from(entry.text).length, 0) : 0,
         invalid: diary.invalid, enabled: !!policy.diary_enabled, ...(diary.paused ? { paused: diary.paused } : {}),
         ...(typeof last?.memory_notice === "string" ? { notice: last.memory_notice } : {}),
-        budget_remaining: Math.max(0, (state?.settings.daily_memory_tokens ?? 20000) -
-          (state?.daily?.day === new Date().toISOString().slice(0, 10) ? state.daily.reserved : 0)) },
+        budget_remaining: remainingMemoryTokens(state) },
       memory_window: {
         short_term_messages: window.short.filter((row: any) => row.type === "message").length,
         long_term_messages: window.long.filter((row: any) => row.type === "message").length,
@@ -557,7 +556,7 @@ export class Sessions {
         : { checkpoint: { covered: 0 }, text: "", remaining: shortRows };
       let shortSummary = short.text;
       const scope = policy.history_scope === "persona" ? "persona:" + p.revision : "session";
-      let diary = engine && !legacy && !isolated ? await diaryContext(engine, id, scope, shortRows)
+      let diary: DiaryContext = engine && !legacy && !isolated ? await diaryContext(engine, id, scope, shortRows)
         : { entries: [], remaining: shortRows, invalid: 0, paused: undefined };
       const diaryApplied = !isolated && !legacy && policy.history_enabled;
       const diaryEnabled = !isolated && !task && !!policy.diary_enabled && policy.history_enabled;
@@ -577,11 +576,12 @@ export class Sessions {
       // A time window can contain many messages. Count once and slice once, not N full serializations.
       const tail = (rows: any[], capacity: number, keep = 0) => historyTail(rows, capacity, estimateTokens, keep, zone, historyReference);
       const provisional = legacy ? tail(recent, budget).rows : recent;
+      const memoryState = engine && !isolated ? await engine.state(id) : undefined;
       const recalled = engine && !isolated ? await engine.search(id, text, {
         persistTrace: !transient,
         exclude: [...provisional.map((x: any) => x.content), text, ...facts],
         revision: policy.history_scope === "persona" ? p.revision : undefined,
-        budget: Math.min((await engine.state(id)).settings.recall_tokens, Math.floor(budget / 3)),
+        budget: Math.min(memoryState.settings.recall_tokens, Math.floor(budget / 3)),
       }) : { items: [] };
       const snippets = recalledMaterial(recalled.items, zone);
       const plainChat = !transient && !isolated && !task && policy.memory_mode === "full" &&
@@ -636,29 +636,35 @@ export class Sessions {
       }
       let memoryNotice: string | undefined;
       if (!legacy && diaryEnabled && engine) {
+        const inputTokens = requestTokens(assembled());
         if (!limit.tokens) memoryNotice = "模型未提供上下文容量，请在模型服务中填写上限；本轮未自动压缩。";
-        else if (requestTokens(assembled()) + reserve >= limit.tokens * policy.compression_trigger_percent! / 100) {
-          const inputTokens = requestTokens(assembled());
+        else if (inputTokens + reserve >= limit.tokens * policy.compression_trigger_percent! / 100) {
           const target = limit.tokens * policy.compression_target_percent! / 100 - reserve;
-          // Output is a request ceiling, not a forced diary length or a source truncation limit.
-          const outputTokens = Math.max(256, Math.min(8192, Math.floor(requestBudget * 0.1)));
-          const cost = (rows: any[]) => estimateTokens(JSON.stringify(renderHistory(rows.map(historyEntry), zone, historyReference)));
-          const desired = diaryPrefix(diary.remaining, inputTokens - target + outputTokens, cost);
-          const selected = fittingDiaryPrefix(desired, rows => diaryRequestPlan({ rows, scope, timezone: zone,
-            outputTokens }).reserved <= limit.tokens!);
           if (diary.paused) memoryNotice = "日记整理已暂停：" + diary.paused.reason;
           else if (requestTokens(assembled([])) >= target)
             memoryNotice = "已有日记和固定内容已接近压后目标；不会再次压缩旧日记，请提高目标比例或封存后新建会话。";
-          else if (!selected.length) memoryNotice = "没有可在模型容量内归档的完整旧对话；请更换更大容量模型或封存后新建会话。";
+          else if (inputTokens <= requestBudget && waitingForDiaryHistory(shortRows, diary.lastHistoryId, limit.tokens))
+            memoryNotice = "近期已写入日记，等待更多新对话后再整理。";
           else {
-            const result = await writeDiary({ services: this.services, id, scope, rows: selected,
-              provider: p.provider, limit: limit.tokens, outputTokens, signal, timezone: zone });
-            memoryNotice = result.reason;
-            diary = await diaryContext(engine, id, scope, shortRows);
-            recent = diary.remaining.map(historyEntry);
-            if (result.status === "written" && requestTokens(assembled()) > target)
-              memoryNotice = "日记已保存；为保留信息，本次尚未降到目标占用，不会立即追加压缩请求。";
-            await execution?.write("memory_diary", { status: result.status, sources: selected.length, reason: result.reason });
+            const batch = planDiaryBatch({ rows: diary.remaining, scope, timezone: zone,
+              limit: limit.tokens, requestBudget, remaining: remainingMemoryTokens(memoryState),
+              reduction: inputTokens - target, reasoningLanguage: p.provider.reasoning_language,
+              cost: rows => estimateTokens(JSON.stringify(renderHistory(rows.map(historyEntry), zone, historyReference))) });
+            if (!batch.rows.length) memoryNotice = batch.reason;
+            else {
+              const result = await writeDiary({ services: this.services, id, scope, rows: batch.rows,
+                provider: p.provider, limit: limit.tokens, outputTokens: batch.outputTokens, signal, timezone: zone,
+                canFreeSpace: count => inputTokens <= requestBudget || requestTokens(assembled(recent.slice(count))) < requestBudget,
+                historyTailId: shortRows.at(-1)?.id, retryOnLength: policy.diary_retry_on_length });
+              memoryNotice = result.reason;
+              diary = await diaryContext(engine, id, scope, shortRows);
+              recent = diary.remaining.map(historyEntry);
+              if (result.status === "written" && requestTokens(assembled()) > target)
+                memoryNotice = "日记已保存；为保留信息，本次尚未降到目标占用，不会立即追加压缩请求。";
+              await execution?.write("memory_diary", { status: result.status,
+                sources: result.entry?.source_ids.length ?? batch.rows.length, reason: result.reason,
+                ...(result.retried ? { retried: true } : {}) });
+            }
           }
         }
       }

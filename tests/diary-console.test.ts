@@ -58,6 +58,19 @@ test("unified context defaults automatic diaries off while keeping existing diar
   assert.match(diary, /data-diary-retry/);
 });
 
+test("automatic diary options explain batching and require explicit opt-in for a paid retry", () => {
+  const html = renderContextPanel(ui({ diary_enabled: true }));
+  assert.match(html, /name="compression_target_percent"[\s\S]*分批整理[\s\S]*一次.*目标/);
+  assert.match(html, /name="diary_retry_on_length" >[^<]*缩小范围重试一次/);
+  assert.match(html, /默认关闭。[^。]*明确报告输出截断[^。]*额度足够[^。]*额外.*token 费用/);
+  assert.match(renderContextPanel(ui({ diary_enabled: true, diary_retry_on_length: true })),
+    /name="diary_retry_on_length" checked/);
+  assert.doesNotMatch(renderContextPanel(ui({ diary_enabled: true, diary_retry_on_length: "true" })),
+    /name="diary_retry_on_length" checked/);
+  assert.match(renderContextPanel(ui({ diary_enabled: false, diary_retry_on_length: true })),
+    /data-diary-settings hidden>[\s\S]*name="diary_retry_on_length" checked/);
+});
+
 test("context percentage leads with its estimate source while measured usage remains separately labeled", () => {
   const value = context(), detail = renderContextMeter(value), compact = renderContextMeter(value, true);
   assert.match(detail, /<strong>80.00% · 当前估算<\/strong>/);
@@ -76,6 +89,7 @@ test("context percentage leads with its estimate source while measured usage rem
 test("diary switch and recommended reset are local; explicit save sends the flag and percentages to the viewed archive", async t => {
   const app = ui(), error = { textContent: "" }, submit = { disabled: false };
   const trigger = { value: "90" }, target = { value: "70" }, diarySwitch = { checked: false, onchange: undefined as any };
+  const retrySwitch = { checked: false };
   const defaults = { onclick: undefined as any }, diarySettings = { hidden: true };
   const controls: Record<string, any> = { '#context-error': error, 'button[type=submit]': submit,
     '[name="compression_trigger_percent"]': trigger, '[name="compression_target_percent"]': target,
@@ -88,12 +102,13 @@ test("diary switch and recommended reset are local; explicit save sends the flag
   app.toast = (...args: any[]) => notices.push(args);
   t.mock.method(globalThis, "FormData", function () {
     const values: Record<string, string> = { ...(diarySwitch.checked ? { diary_enabled: "on" } : {}), compression_trigger_percent: trigger.value,
+      ...(retrySwitch.checked ? { diary_retry_on_length: "on" } : {}),
       compression_target_percent: target.value, history_enabled: "on", include_facts: "on", history_scope: "session" };
     return { get: (key: string) => values[key], has: (key: string) => Object.hasOwn(values, key) } as any;
   });
   t.mock.method(globalThis, "fetch", async (path: any, init: any) => {
     posts.push({ path, body: JSON.parse(init.body) });
-    return new Response(JSON.stringify(context({ diary_enabled: diarySwitch.checked })));
+    return new Response(JSON.stringify(context(posts.at(-1).body.context)));
   });
   bindContextSettings(app, async () => { reloads++; });
   diarySwitch.checked = true; diarySwitch.onchange();
@@ -131,6 +146,17 @@ test("diary switch and recommended reset are local; explicit save sends the flag
   assert.equal("memory_mode" in posts[1].body.context, false);
   assert.equal(posts[1].body.context.compression_trigger_percent, 80);
   assert.equal(posts[1].body.context.compression_target_percent, 50);
+  diarySwitch.checked = true; diarySwitch.onchange();
+  retrySwitch.checked = true;
+  assert.equal(posts.length, 2);
+  await form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(posts[2], { path: "/api/session/context", body: { id: "two",
+    context: { ...posts[0].body.context, diary_retry_on_length: true } } });
+  assert.equal(app.state.memoryContext.policy.diary_retry_on_length, true);
+  retrySwitch.checked = false;
+  await form.onsubmit({ preventDefault() {} });
+  assert.deepEqual(posts[3], posts[0]);
+  assert.equal(app.state.memoryContext.policy.diary_retry_on_length, undefined);
 });
 
 test("browse selection never changes the active session and explicit diary resume is guarded by the loaded archive", async t => {

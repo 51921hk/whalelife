@@ -8,13 +8,14 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { Memory } from "../core/memory.ts";
-import { MemoryEngine, MAX_DAILY_MEMORY_TOKENS, validateMemoryState } from "../core/memory-engine.ts";
+import { MemoryEngine, MAX_DAILY_MEMORY_TOKENS, validateMemoryState, estimateTokens } from "../core/memory-engine.ts";
 import { MemoryAdmin } from "../core/memory-admin.ts";
 import { TOOL_TEXT_NOTICE } from "../core/tool-protocol-text.ts";
 import { diaryContext, diaryRequestPlan, diarySourceRevision, writeDiary, type DiaryEntry } from "../core/memory-diary.ts";
 import { collectTimes } from "../core/time.ts";
 import { nextBatch } from "../core/memory-lifecycle.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
+import { reasoningLanguageMessages } from "../core/reasoning-language.ts";
 
 async function fixture(t: TestContext, count = 6) {
   const root = await temporaryDirectory("whale-diary-engine-");
@@ -399,6 +400,97 @@ test("truncated, empty, abnormal and non-saving responses do not advance source 
     assert.equal((await f.engine.state("one")).daily.reserved, 30);
   });
 });
+
+const truncated = { text: '{"diary":"PARTIAL_PRIVATE_OUTPUT', finish_reason: "length",
+  usage: { prompt_tokens: 3000, completion_tokens: 1000 } };
+
+test("a length retry settles each request once, keeps the output ceiling and commits only complete earlier exchanges", async t => {
+  const f = await fixture(t, 8);
+  const original = structuredClone(f.rows), reserved: number[] = [];
+  const reserve = f.engine.reserveMemoryRequest.bind(f.engine);
+  f.engine.reserveMemoryRequest = async (id, tokens) => {
+    reserved.push(tokens);
+    return reserve(id, tokens);
+  };
+  const success = f.services.llm.chat;
+  f.services.llm.chat = async (req: any) => {
+    if (f.requests.length) return success(req);
+    f.requests.push(req);
+    return truncated;
+  };
+  const result = await writeDiary({ ...f.options, retryOnLength: true, provider: {
+    model: "deepseek-flash", reasoning_language: "zh", parameters: { max_completion_tokens: 12000 } } });
+  assert.equal(result.status, "written");
+  assert.equal(result.retried, true);
+  assert.equal(f.requests.length, 2);
+  for (const [i, req] of f.requests.entries()) {
+    assert.equal(req.max_tokens, undefined);
+    assert.equal(req.provider.parameters.max_completion_tokens, 8192);
+    assert.equal(req.provider.parameters.thinking.type, "disabled");
+    assert.equal(reserved[i], estimateTokens(JSON.stringify(reasoningLanguageMessages(req.messages, "zh"))) + 8192);
+    assert.doesNotMatch(JSON.stringify(req), /PARTIAL_PRIVATE_OUTPUT/);
+  }
+  const ids = result.entry!.source_ids;
+  assert.ok(ids.length > 0 && ids.length < original.length && ids.length % 2 === 0);
+  assert.deepEqual(ids, original.slice(0, ids.length).map(row => row.id));
+  const state = await f.engine.state("one");
+  assert.equal(state.daily.reserved, 4080);
+  assert.equal(state.usage.memory.requests, 2);
+  assert.equal(state.diaries.length, 1);
+  assert.deepEqual(state.diary_failures, {});
+  assert.deepEqual((await diaryContext(f.engine, "one", "session", original)).remaining, original.slice(ids.length));
+  assert.deepEqual(await f.memory.readSession("one"), original);
+  assert.doesNotMatch(JSON.stringify(state), /PARTIAL_PRIVATE_OUTPUT/);
+});
+
+for (const scenario of ["disabled", "indivisible", "twice", "budget", "unknown usage", "bad JSON",
+  "network", "cancelled", "source changed", "overflow", "settlement failure", "reservation race"] as const)
+  test("diary retry guard: " + scenario, async t => {
+    const f = await fixture(t, scenario === "indivisible" ? 2 : 6);
+    const controller = new AbortController();
+    const opts = { ...f.options, retryOnLength: scenario !== "disabled", signal: controller.signal,
+      canFreeSpace: (count: number) => scenario !== "overflow" || count === f.rows.length };
+    if (scenario === "reservation race") {
+      const reserve = f.engine.reserveMemoryRequest.bind(f.engine);
+      f.engine.reserveMemoryRequest = (id, n) => f.requests.length ? Promise.resolve(null) : reserve(id, n);
+    }
+    const settle = f.engine.settleMemoryRequest.bind(f.engine);
+    f.engine.settleMemoryRequest = async (...args) => {
+      await settle(...args);
+      if (scenario === "cancelled") controller.abort();
+      if (scenario === "source changed") await f.engine.plugin("diary-fixture", () => {}).excludeInputs("one", [f.rows[0].id]);
+      if (scenario === "settlement failure") throw Error("simulated settlement failure");
+    };
+    f.services.llm.chat = async (req: any) => {
+      f.requests.push(req);
+      if (scenario === "budget") return { ...truncated, usage: { prompt_tokens: 11000, completion_tokens: 8000 } };
+      if (scenario === "network") throw Error("simulated failure");
+      if (scenario === "unknown usage") return { ...truncated, usage: undefined };
+      if (scenario === "bad JSON") return { ...truncated, finish_reason: "stop" };
+      if (scenario === "settlement failure") return { text: '{"diary":"本次经历。"}', finish_reason: "stop", usage: truncated.usage };
+      return truncated;
+    };
+    const result = await writeDiary(opts);
+    assert.equal(result.status, "failed");
+    const count = scenario === "twice" ? 2 : 1;
+    const state = await f.engine.state("one");
+    assert.equal(f.requests.length, count);
+    assert.equal(state.usage.memory.requests, count);
+    assert.equal(state.diaries.length, 0);
+    assert.deepEqual(await f.memory.readSession("one"), f.rows);
+    if (scenario === "budget") assert.equal(state.daily.reserved, 19000);
+    if (scenario === "twice") assert.equal(state.daily.reserved, 8000);
+    if (scenario === "unknown usage" || scenario === "network") {
+      assert.equal(state.usage.memory.unknown_requests, 1);
+      assert.ok(state.daily.reserved > 8192);
+    }
+    if (scenario === "cancelled") assert.deepEqual(state.diary_failures, {});
+    else {
+      assert.ok(state.diary_failures.session);
+      assert.equal((await writeDiary(opts)).status, "paused");
+      assert.equal(f.requests.length, count);
+    }
+  });
 
 test("cancellation before send refunds reservation and creates neither request usage nor pause", async t => {
   const f = await fixture(t), controller = new AbortController(), reserve = f.engine.reserveMemoryRequest.bind(f.engine);

@@ -20,6 +20,8 @@ export type DiaryEntry = {
   /** Times of the source records, not the date on which the diary was written. */
   time_range: { start?: string; end?: string; incomplete?: boolean };
   model?: string;
+  /** Last historical row at automatic generation, not the end of the archived prefix. */
+  history_tail_id?: string;
 };
 const chars = (text: string) => Array.from(text).length;
 const safe = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id);
@@ -49,7 +51,8 @@ export function validateDiaryEntry(entry: any): asserts entry is DiaryEntry {
       chars(entry.text) > DIARY_MAX_CHARS || !Array.isArray(entry.source_ids) || !entry.source_ids.length ||
       entry.source_ids.some((id: unknown) => !safe(id)) || new Set(entry.source_ids).size !== entry.source_ids.length ||
       typeof entry.source_revision !== "string" || !/^[a-f0-9]{64}$/.test(entry.source_revision) ||
-      timestamp(entry.created_at) === null || (entry.model !== undefined &&
+      timestamp(entry.created_at) === null || (entry.history_tail_id !== undefined && !safe(entry.history_tail_id)) ||
+      (entry.model !== undefined &&
         (typeof entry.model !== "string" || !entry.model.trim() || chars(entry.model) > 300)))
     throw Error("日记正文或来源元数据损坏");
   validateDiaryScope(entry.scope);
