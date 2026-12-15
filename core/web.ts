@@ -614,6 +614,8 @@ export async function startWeb(config: any, services: any, runtime: any) {
       }
       if (req.url === "/api/model-config" && req.method === "GET")
         return send(200, services.modelConfig.snapshot());
+      if (req.url === "/api/model-config/presets" && req.method === "GET")
+        return send(200, { presets: runtime.listModelPresets() });
       if (req.url === "/api/console/startup" && req.method === "POST") {
         const input = await body(req, 1024);
         return send(200, await services.modelConfig.setOpenBrowserOnStart(input?.openBrowserOnStart));

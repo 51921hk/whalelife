@@ -14,6 +14,7 @@ import type { Logger } from "./logger.ts";
 import { proxyURL, timeoutSeconds, withModelResponse } from "./model-http.ts";
 import { normalizeProxyURL } from "./network-proxy.ts";
 import type { ModelConnection } from "./model-connection.ts";
+import type { ModelPreset } from "./plugin-api.ts";
 import { modelContextMetadata } from "./model-context.ts";
 import { reasoningLanguageMessages } from "./reasoning-language.ts";
 import { validateReasoningCompatibility, type ReasoningCompatibility } from "./reasoning-compatibility.ts";
@@ -328,6 +329,37 @@ export function modelConfigurationError(
   if (provider.protocol === "dashscope" && model.type !== "embedding")
     return "DashScope 原生协议当前仅支持 Embedding；对话模型请使用 OpenAI 兼容协议";
   return null;
+}
+
+const presetFields = new Set(["id", "label", "types", "protocol", "baseUrl", "mark", "note"]);
+
+/** Validate public defaults with the same protocol and endpoint rules as a saved connection. */
+export function normalizeModelPreset(input: unknown): ModelPreset {
+  if (!object(input) || Object.keys(input).some(key => !presetFields.has(key)))
+    throw new ModelConfigError("模型预设只能提供公开的连接信息");
+  const { types, protocol, baseUrl, label, mark, note } = input;
+  if (!Array.isArray(types) || !types.length || types.length > MODEL_TYPES.length ||
+      new Set(types).size !== types.length || ![...types].every(type => MODEL_TYPES.includes(type)))
+    throw new ModelConfigError("请选择有效且不重复的模型类型");
+  if (typeof baseUrl !== "string" || !/^https?:\/\//i.test(baseUrl) || /[\s\\?#]/.test(baseUrl))
+    throw new ModelConfigError("模型预设需要完整的 HTTP 或 HTTPS 服务地址");
+  // Saving the draft validates the normalized URL again after percent encoding.
+  const endpoint = text(baseURL(baseUrl), "API 地址", 2048);
+  for (const type of types) {
+    const issue = modelConfigurationError({ type }, { protocol, base_url: endpoint });
+    if (issue) throw new ModelConfigError(issue);
+  }
+  const display = (value: unknown, field: string, max: number) => {
+    const result = text(value, field, max);
+    if (/\p{Bidi_Control}/u.test(result)) throw new ModelConfigError("预设文字不能包含双向控制字符");
+    return result;
+  };
+  return {
+    id: id(input.id, "预设 ID"), label: display(label, "预设名称", 80),
+    types: [...types], protocol, baseUrl: endpoint,
+    ...(mark === undefined ? {} : { mark: display(mark, "预设标记", 4) }),
+    ...(note === undefined ? {} : { note: display(note, "预设说明", 240) }),
+  };
 }
 
 function modelRecord(model: ModelDefinition) {
