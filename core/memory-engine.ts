@@ -15,14 +15,42 @@ import { conversationRows } from "./channel-history.ts";
 import type { ChannelDeliveryRef, DeliveryDisplay } from "./channels.ts";
 import { projectToolProtocolText, projectWrappedToolProtocolText } from "./tool-protocol-text.ts";
 import { diaryRowInScope, validateDiaryEntry, validateDiaryScope, validateDiaryState, validDiarySources,
-  type DiaryEntry, type DiaryFailure } from "./memory-diary-state.ts";
+  type DiaryEntry, type DiaryFailure, type DiaryJob } from "./memory-diary-state.ts";
 
 export const charCount = (text: string) => Array.from(text).length;
 export const MAX_DAILY_MEMORY_TOKENS = 10000000;
+type MemoryBudget = { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean };
+type MemorySettings = MemoryBudget & {
+  enabled: boolean;
+  half_life_days: number;
+  recall_tokens: number;
+  memory_budget_selected?: boolean;
+};
+const validDailyLimit = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DAILY_MEMORY_TOKENS;
+function dailyMemoryLimit(settings?: MemoryBudget) {
+  if (settings?.unlimited_memory_tokens === true && Object.hasOwn(settings, "unlimited_memory_tokens")) return Infinity;
+  const daily = settings?.daily_memory_tokens ?? 20000;
+  return validDailyLimit(daily) ? daily : 0;
+}
+function memoryBudgetChanges(input: MemoryBudget) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("每日整理预算无效");
+  const daily = Object.hasOwn(input, "daily_memory_tokens") ? input.daily_memory_tokens : undefined;
+  const unlimited = Object.hasOwn(input, "unlimited_memory_tokens") ? input.unlimited_memory_tokens : undefined;
+  if (daily !== undefined && !validDailyLimit(daily))
+    throw Error(`每日整理预算需为0–${MAX_DAILY_MEMORY_TOKENS}`);
+  if (unlimited !== undefined && typeof unlimited !== "boolean")
+    throw Error("每日整理预算的不限开关必须为布尔值");
+  if (daily === undefined && unlimited === undefined) return;
+  return {
+    ...(daily === undefined ? {} : { daily_memory_tokens: daily }),
+    ...(unlimited === undefined ? {} : { unlimited_memory_tokens: unlimited }),
+    memory_budget_selected: true,
+  };
+}
 /** Planning snapshot only. reserveMemoryRequest still arbitrates concurrent writers. */
-export function remainingMemoryTokens(state?: { settings: { daily_memory_tokens?: number }; daily?: { day: string; reserved: number } }) {
+export function remainingMemoryTokens(state?: { settings: MemoryBudget; daily?: { day: string; reserved: number } }) {
   const day = new Date().toISOString().slice(0, 10);
-  return Math.max(0, (state?.settings.daily_memory_tokens ?? 20000) -
+  return Math.max(0, dailyMemoryLimit(state?.settings) -
     (state?.daily?.day === day ? state.daily.reserved : 0));
 }
 export type MemoryReservation = Readonly<{ id: string; day: string; reserved: number }>;
@@ -103,7 +131,7 @@ const initial = () => ({
     half_life_days: 30,
     recall_tokens: 800,
     daily_memory_tokens: 20000,
-  },
+  } as MemorySettings,
   daily: { day: "", reserved: 0 },
   usage: {
     chat: {
@@ -122,6 +150,7 @@ const initial = () => ({
   summaries: {} as Record<string, any>,
   diaries: [] as DiaryEntry[],
   diary_failures: {} as Record<string, DiaryFailure>,
+  diary_job: undefined as DiaryJob | undefined,
   trace: { query: "", selected: [], estimated_tokens: 0 } as any,
 });
 export function validateMemoryState(s: any) {
@@ -154,9 +183,9 @@ export function validateMemoryState(s: any) {
   )
     throw Error("记忆设置或摘要进度损坏");
   if (
-    s.settings.daily_memory_tokens !== undefined &&
-    (!count(s.settings.daily_memory_tokens) ||
-      s.settings.daily_memory_tokens > MAX_DAILY_MEMORY_TOKENS)
+    (s.settings.daily_memory_tokens !== undefined && !validDailyLimit(s.settings.daily_memory_tokens)) ||
+    (s.settings.unlimited_memory_tokens !== undefined && typeof s.settings.unlimited_memory_tokens !== "boolean") ||
+    (s.settings.memory_budget_selected !== undefined && typeof s.settings.memory_budget_selected !== "boolean")
   )
     throw Error("整理预算损坏");
   if (
@@ -582,6 +611,11 @@ export class MemoryEngine {
       return { id: item.id, name: item.name };
     });
   }
+  async updateMemoryBudget(id: string, input: MemoryBudget) {
+    const changes = memoryBudgetChanges(input);
+    if (!changes) throw Error("请选择每日整理预算");
+    await this.update(id, s => { Object.assign(s.settings, changes); });
+  }
   async settings(id: string, settings: any, memberships: any) {
     if (
       !settings ||
@@ -596,18 +630,17 @@ export class MemoryEngine {
       memberships.some((x) => typeof x !== "string")
     )
       throw Error("记忆设置无效");
+    const changes = memoryBudgetChanges(settings);
     const available = (await this.spaceData()).spaces.map((x: any) => x.id);
-    const daily = settings.daily_memory_tokens ?? 20000;
-    if (!Number.isInteger(daily) || daily < 0 || daily > MAX_DAILY_MEMORY_TOKENS)
-      throw Error(`每日整理预算需为0–${MAX_DAILY_MEMORY_TOKENS}`);
     if (memberships.some((x) => !available.includes(x)))
       throw Error("共享空间不存在");
     await this.update(id, (s) => {
       s.settings = {
+        ...s.settings,
         enabled: settings.enabled,
         half_life_days: settings.half_life_days,
         recall_tokens: settings.recall_tokens,
-        daily_memory_tokens: daily,
+        ...changes,
       };
       s.memberships = [...new Set<string>(memberships)];
     });
@@ -1021,9 +1054,10 @@ export class MemoryEngine {
     const accepted = await this.update(id, (s) => {
       const day = new Date().toISOString().slice(0, 10);
       if (s.daily?.day !== day) s.daily = { day, reserved: 0 };
-      const budget = s.settings.daily_memory_tokens ?? 20000;
-      if (s.daily.reserved + tokens > budget) return false;
-      s.daily.reserved += tokens;
+      // Keep charging even without a limit so restoring today's cap includes these requests.
+      const next = s.daily.reserved + tokens;
+      if (!Number.isSafeInteger(next) || next > dailyMemoryLimit(s.settings)) return false;
+      s.daily.reserved = next;
       reservedDay = day;
       return true;
     });
@@ -1051,12 +1085,15 @@ export class MemoryEngine {
     entry.settlement = this.update(id, s => {
       // A request crossing midnight must never subtract from the new day's work.
       if (s.daily.day !== ticket.day || ticket.day !== new Date().toISOString().slice(0, 10)) return;
-      s.daily.reserved = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, s.daily.reserved + actual - ticket.reserved));
+      s.daily.reserved = Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, s.daily.reserved - ticket.reserved + actual));
     }).finally(() => { this.memoryReservations.delete(ticket.id); });
     return entry.settlement;
   }
-  /** Text, exact source coverage and source version are committed as one atomic state write. */
-  async commitDiary(id: string, value: DiaryEntry, signal?: AbortSignal) {
+  async saveDiaryJob(id: string, job?: DiaryJob) {
+    await this.update(id, s => { s.diary_job = job ? { ...job } : undefined; });
+  }
+  /** Commit coverage and advance the background job together, never in separate writes. */
+  async commitDiary(id: string, value: DiaryEntry, signal?: AbortSignal, next?: DiaryJob) {
     signal?.throwIfAborted();
     const entry = structuredClone(value);
     validateDiaryEntry(entry);
@@ -1081,6 +1118,7 @@ export class MemoryEngine {
         throw Error("日记来源范围与已有有效日记重叠");
       signal?.throwIfAborted();
       s.diaries = [...diaries, entry];
+      if (next) s.diary_job = { ...next };
       return entry;
     });
   }
@@ -1094,11 +1132,13 @@ export class MemoryEngine {
       return s.diary_failures[scope] ??= { reason: reason.trim(), at: new Date().toISOString() };
     });
   }
-  async retryDiary(id: string, scope: string) {
+  async retryDiary(id: string, scope: string, model?: Pick<DiaryJob, "persona" | "connection">) {
     validateDiaryScope(scope);
     return this.update(id, s => {
       const paused = !!s.diary_failures?.[scope];
       if (s.diary_failures) delete s.diary_failures[scope];
+      if (paused && s.diary_job?.scope === scope)
+        s.diary_job = { ...s.diary_job, ...model, phase: "ready", waitDay: undefined, maxInputTokens: undefined };
       return { reset: paused };
     });
   }
@@ -1190,12 +1230,14 @@ export class MemoryEngine {
     });
   }
   async recoverSummaries() {
+    const pendingDiaries: string[] = [];
     const index = await this.json(await this.path("index.json"), {
       sessions: {},
     });
     for (const [id, meta] of Object.entries<any>(index.sessions)) {
       if (meta.deleted) continue;
       const state = await this.state(id);
+      if (state.diary_job && !state.diary_failures?.[state.diary_job.scope]) pendingDiaries.push(id);
       const versions = inputVersions(state);
       for (const [key, saved] of Object.entries(state.summaries)) {
         // Only a manual projection change preserves the archived Markdown. A plugin privacy exclusion
@@ -1209,6 +1251,7 @@ export class MemoryEngine {
           await this.memory.writeSummary(key, checkpoint.text ?? "", id);
       }
     }
+    return pendingDiaries;
   }
   plugin(owner: string, cleanup: (dispose: () => void) => unknown) {
     const namespace = "plugin:" + owner + ":";

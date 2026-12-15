@@ -6,11 +6,13 @@ import { randomUUID } from "node:crypto";
 import { estimateTokens, remainingMemoryTokens, type MemoryEngine, type MemoryReservation } from "./memory-engine.ts";
 import { diaryPrefix, fittingDiaryPrefix } from "./context-material.ts";
 import { reasoningLanguageMessages } from "./reasoning-language.ts";
+import { DIARY_TIMEOUT } from "./diary-timeout.ts";
+import { DiaryTimeoutError } from "./model-http.ts";
 import type { ChatMessage } from "./plugin-api.ts";
 import { collectTimes, messageTime, TIME_GUIDANCE, timezone } from "./time.ts";
 import { originOf, speakerOf, SPEAKER_MEMORY_GUIDANCE } from "./provenance.ts";
 import { DIARY_MAX_CHARS, diaryRowInScope, diarySourceRevision, validDiarySources, validateDiaryScope,
-  type DiaryEntry, type DiaryFailure } from "./memory-diary-state.ts";
+  type DiaryEntry, type DiaryFailure, type DiaryJob } from "./memory-diary-state.ts";
 export { DIARY_MAX_CHARS, diarySourceRevision, validDiarySources } from "./memory-diary-state.ts";
 export type { DiaryEntry, DiaryFailure } from "./memory-diary-state.ts";
 
@@ -44,6 +46,8 @@ export type WriteDiaryOptions = {
   services: any; id: string; scope: string; rows: any[]; provider: any;
   limit: number | null; outputTokens: number; signal?: AbortSignal; timezone?: string;
   retryOnLength?: boolean; historyTailId?: string;
+  retryAllowed?: () => Promise<boolean>;
+  job?: DiaryJob;
   canFreeSpace?: (count: number) => boolean;
 };
 export type WriteDiaryResult = {
@@ -80,34 +84,76 @@ export function diaryRequestPlan(options: DiaryRequestPlanOptions) {
   return { messages, reserved: estimateTokens(JSON.stringify(wire)) + outputTokens };
 }
 
-// Plan against the serialized maintenance input, including metadata. A single
-// indivisible exchange may exceed the soft ratio, never the hard request budget.
+const COMPAT_OUTPUT = 8192;
+const MAX_DIARY_OUTPUT = 384_000;
 const INPUT_PER_OUTPUT = 4;
+const HISTORY_PER_OUTPUT = 10;
+
+function diaryOutputLimit(provider: any) {
+  // Only a model limit qualifies. Chat parameters set the length of a single reply.
+  const declared = provider?.max_output_tokens;
+  if (Number.isSafeInteger(declared) && declared > 0) return Math.min(declared, MAX_DIARY_OUTPUT);
+  if ((provider?.protocol ?? "openai-compatible") !== "openai-compatible" ||
+      !["deepseek-flash", "deepseek-v4-pro"].includes(provider?.model)) return COMPAT_OUTPUT;
+  try {
+    const endpoint = new URL(provider.base_url);
+    if (endpoint.origin === "https://api.deepseek.com" && !endpoint.username && !endpoint.password)
+      return MAX_DIARY_OUTPUT;
+  } catch { /* Unknown endpoints keep the compatibility budget. */ }
+  return COMPAT_OUTPUT;
+}
+
 export function planDiaryBatch(options: {
   rows: any[]; scope: string; timezone: string; reasoningLanguage?: "zh";
   limit: number; requestBudget: number; remaining: number; reduction: number;
+  provider?: any; maxInputTokens?: number;
   cost: (rows: any[]) => number;
-}) {
+}): { rows: any[]; outputTokens: number; reason?: string; budgetLimited?: boolean } {
   const { rows, scope, timezone, reasoningLanguage, limit, requestBudget, remaining, reduction, cost } = options;
   const capacity = Math.min(limit, remaining);
-  const proportional = Math.floor(requestBudget * 0.1);
-  const outputTokens = Math.max(256, Math.min(8192, proportional,
-    Math.floor(capacity / (INPUT_PER_OUTPUT + 1))));
-  const empty = (reason: string) => ({ rows: [] as any[], outputTokens, reason });
-  const insufficient = "今日记忆整理额度不足，原文保留";
-  if (remaining <= outputTokens) return empty(insufficient);
+  const proportional = Math.floor(requestBudget / HISTORY_PER_OUTPUT);
+  const ceiling = diaryOutputLimit(options.provider);
+  const allowance = Math.floor(capacity / (INPUT_PER_OUTPUT + 1));
+  const outputLimit = Math.min(ceiling, Math.max(256, Math.min(proportional, allowance)));
+  const empty = (reason: string) => ({ rows: [], outputTokens: outputLimit, reason });
+  if (!(reduction > 0)) return empty("上下文已达到日记整理目标");
+  if (!Number.isSafeInteger(limit) || limit <= 0 || !(requestBudget > 0) || !(outputLimit >= 256))
+    return empty("日记请求没有足够的有效容量，原文保留");
   const first = diaryPrefix(rows, 1, () => 1);
   if (!first.length) return empty("尚无可整理的完整旧对话，原文保留");
-  const reserved = (part: any[]) => diaryRequestPlan({ rows: part, scope, timezone, reasoningLanguage, outputTokens }).reserved;
-  const minimum = reserved(first);
+
+  // Size long outputs by the history actually being replaced. For small windows,
+  // low daily balances and unknown output limits retain the existing reservation.
+  const dynamic = outputLimit > COMPAT_OUTPUT;
+  const maxInput = options.maxInputTokens ?? Infinity;
+  // After truncation the retry halves the input at the same output budget.
+  // Keep that additional headroom for subsequent batches of the same job.
+  const historyPerOutput = Number.isFinite(maxInput) ? HISTORY_PER_OUTPUT / 2 : HISTORY_PER_OUTPUT;
+  const outputFor = (tokens: number) => dynamic
+    ? Math.min(outputLimit, Math.max(256, Math.ceil(tokens / historyPerOutput))) : outputLimit;
+  const output = (part: any[]) => dynamic ? outputFor(cost(part)) : outputLimit;
+  const input = (part: any[]) => diaryRequestPlan({ rows: part, scope, timezone, reasoningLanguage, outputTokens: 0 }).reserved;
+  const firstInput = input(first);
+  if (!(firstInput <= maxInput)) return empty("最早一段完整对话超过截断后缩小的日记范围，原文保留");
+  const minimum = firstInput + output(first);
   if (minimum > limit) return empty("最早一段完整对话超出日记请求容量，原文保留；请更换更大容量模型或封存后新建会话。");
-  if (minimum > remaining) return empty(insufficient + "；最早一段完整对话预计需 " + minimum + " tokens（含输出预留）。");
-  const desired = diaryPrefix(rows, reduction + outputTokens, cost);
-  // Preserve ordinary small-window planning while the output can still scale
-  // with the window. Cap material once the output or daily allowance binds.
-  const maxRequest = proportional <= outputTokens ? capacity : Math.min(capacity, (INPUT_PER_OUTPUT + 1) * outputTokens);
-  const selected = fittingDiaryPrefix(rows, part => part.length <= desired.length && reserved(part) <= maxRequest);
-  return { rows: selected.length ? selected : first, outputTokens, reason: undefined };
+  if (minimum > remaining) return { ...empty("今日记忆整理额度不足，原文保留；最早一段完整对话预计需 " +
+    minimum + " tokens（含输出预留）。"), budgetLimited: true };
+
+  const desired = diaryPrefix(rows, reduction, part => {
+    const removed = cost(part);
+    return removed - outputFor(removed);
+  });
+  // A single exchange may exceed the soft input ratio, never the wire limits.
+  const softInput = dynamic ? historyPerOutput * ceiling
+    : proportional <= outputLimit ? capacity : INPUT_PER_OUTPUT * outputLimit;
+  const fits = (part: any[]) => {
+    const tokens = input(part);
+    return tokens <= Math.min(softInput, maxInput) && tokens + output(part) <= capacity;
+  };
+  const selected = fits(desired) ? desired : fittingDiaryPrefix(desired, fits);
+  const batch = selected.length ? selected : first;
+  return { rows: batch, outputTokens: output(batch), reason: undefined };
 }
 
 /** A backlog alone must not trigger a paid request on each short follow-up. */
@@ -197,12 +243,13 @@ async function writeAttempt(options: WriteDiaryOptions, onSend: () => void): Pro
     ticket = await engine.reserveMemoryRequest(id, reserved);
     if (!ticket) return { status: "budget", reason: "今日记忆整理额度不足，原文保留" };
     signal?.throwIfAborted();
+    if (options.job) await engine.saveDiaryJob(id, { ...options.job, phase: "sending" });
     const requestProvider = diaryProvider(provider, outputTokens);
     const run = () => {
       signal?.throwIfAborted();
       sent = true;
       onSend();
-      return services.llm.chat({ provider: requestProvider, messages,
+      return services.llm.chat({ provider: requestProvider, messages, diaryTimeout: DIARY_TIMEOUT,
         ...(Object.hasOwn(requestProvider.parameters, "max_completion_tokens") ? {} : { max_tokens: outputTokens }), signal });
     };
     const result = await (services.diagnostics?.enabled
@@ -225,7 +272,7 @@ async function writeAttempt(options: WriteDiaryOptions, onSend: () => void): Pro
     if (ticket) await engine.settleMemoryRequest(id, ticket, usage, { notSent: !sent });
   }
   signal?.throwIfAborted();
-  await engine.commitDiary(id, entry, signal);
+  await engine.commitDiary(id, entry, signal, options.job);
   return { status: "written", entry };
 }
 
@@ -243,6 +290,7 @@ export async function writeDiary(options: WriteDiaryOptions): Promise<WriteDiary
     } catch (error) {
       if (!(error instanceof DiaryTruncated) || options.retryOnLength !== true) throw error;
       signal?.throwIfAborted();
+      if (options.retryAllowed && !await options.retryAllowed()) throw error;
       const first = diaryPrefix(rows, 1, () => 1);
       if (!first.length || first.length >= rows.length) throw error;
       const remaining = remainingMemoryTokens(await engine.state(id));
@@ -255,14 +303,16 @@ export async function writeDiary(options: WriteDiaryOptions): Promise<WriteDiary
       const retryRows = smaller.length ? smaller : first;
       if (reserved(retryRows) > remaining)
         throw new DiaryError("日记输出被截断，剩余额度不足以重试，原文保留；请显式恢复");
-      const retry = await writeAttempt({ ...options, rows: retryRows }, onSend);
+      const retry = await writeAttempt({ ...options, rows: retryRows,
+        job: options.job && { ...options.job, maxInputTokens: reserved(retryRows) - outputTokens } }, onSend);
       if (retry.status === "budget" || retry.status === "capacity")
         throw new DiaryError("日记输出被截断，未能重试：" + retry.reason);
       return { ...retry, retried: attempts > 1 };
     }
   } catch (error) {
     if (signal?.aborted) return { status: "failed", reason: "日记整理已取消，原文和暂停状态未变" };
-    const reason = error instanceof DiaryError ? error.message : "日记请求或保存失败，原文保留；请检查后显式重试";
+    const reason = error instanceof DiaryError || error instanceof DiaryTimeoutError
+      ? error.message : "日记请求或保存失败，原文保留；请检查后显式重试";
     await engine.pauseDiary(id, scope, reason);
     services.logger?.warn("日记整理已暂停，原文与已保存日记保留", { reason });
     return { status: "failed", reason, ...(attempts > 1 ? { retried: true } : {}) };

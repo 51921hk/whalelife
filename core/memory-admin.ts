@@ -45,6 +45,7 @@ import { persona } from "./persona.ts";
 type SessionState = {
   root: string;
   locks: Set<string>;
+  diaries?: { busy(id?: string): boolean };
   memoryMaintenance?: boolean;
   blockedSessions?: Set<string>;
   channelOperations?: Map<string, number>;
@@ -404,12 +405,12 @@ export class MemoryAdmin {
       blocked = this.sessions.blockedSessions!;
     if (this.sessions.memoryMaintenance || blocked.has(id))
       throw new MemoryAdminError("会话或记忆正在维护，请稍后重试", 409);
-    if (this.sessions.locks.has(id) || this.sessions.channelOperations?.has(id))
+    if (this.sessions.locks.has(id) || this.sessions.diaries?.busy(id) || this.sessions.channelOperations?.has(id))
       throw new MemoryAdminError("该会话正在回复，请稍候再删除", 409);
     blocked.add(id);
     return this.memory
       .serial(async () => {
-        if (this.sessions.memoryMaintenance || this.sessions.locks.has(id) || this.sessions.channelOperations?.has(id))
+        if (this.sessions.memoryMaintenance || this.sessions.locks.has(id) || this.sessions.diaries?.busy(id) || this.sessions.channelOperations?.has(id))
           throw new MemoryAdminError(
             "该会话正在回复或记忆正在恢复，请稍候再删除",
             409,
@@ -832,7 +833,7 @@ export class MemoryAdmin {
           items,
         },
         summaries: aggregate([...summaryFiles, ...diaryFiles]),
-        busy: this.sessions.locks.size > 0 || !!this.sessions.channelOperations?.size,
+        busy: this.sessions.locks.size > 0 || !!this.sessions.diaries?.busy() || !!this.sessions.channelOperations?.size,
         restoring: this.sessions.memoryMaintenance === true,
       };
     });
@@ -1348,12 +1349,35 @@ export class MemoryAdmin {
       await atomic(join(staged.sessionDir(id), "session.json"), JSON.stringify(stagedIndex.sessions[id], null, 2));
     }
   }
+  /** A backup cannot say whether this job incurred charges after the snapshot.
+   * Keep its checkpoint for explicit recovery, but never let startup replay it. */
+  private async protectRestoredDiary(path: string, stagedFile: string, state: Awaited<ReturnType<MemoryEngine["state"]>>) {
+    const job = state.diary_job;
+    if (!job) return;
+    // Restore already owns the live write queue. Only read the current ledger.
+    let live;
+    try {
+      live = JSON.parse((await boundedRead(await this.file(path), MAX_SESSION_BYTES)).toString("utf8"));
+    } catch (error: any) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+    const at = new Date().toISOString(), day = at.slice(0, 10);
+    const charged = live?.daily?.day === day ? live.daily.reserved : 0;
+    if (Number.isSafeInteger(charged) && charged > (state.daily?.day === day ? state.daily.reserved : 0))
+      state.daily = { day, reserved: charged };
+    state.diary_failures ??= {};
+    state.diary_failures[job.scope] ??= live?.diary_failures?.[job.scope] ?? {
+      at, reason: "备份中的日记任务可能已产生费用，已暂停。请核对用量和原文后再恢复整理。",
+    };
+    validateMemoryState(state);
+    await atomic(stagedFile, JSON.stringify(state, null, 2));
+  }
   restore(input: { id: string }) {
     if (this.sessions.memoryMaintenance)
       return Promise.reject(
         new MemoryAdminError("记忆恢复正在进行，请稍后重试", 409),
       );
-    if (this.sessions.locks.size || this.sessions.blockedSessions?.size || this.sessions.channelOperations?.size)
+    if (this.sessions.locks.size || this.sessions.diaries?.busy() || this.sessions.blockedSessions?.size || this.sessions.channelOperations?.size)
       return Promise.reject(
         new MemoryAdminError("对话正在进行，请等待回复完成后再恢复记忆", 409),
       );
@@ -1361,7 +1385,7 @@ export class MemoryAdmin {
     let recoveryRequired = false;
     return this.memory
       .serial(async () => {
-        if (this.sessions.locks.size || this.sessions.channelOperations?.size)
+        if (this.sessions.locks.size || this.sessions.diaries?.busy() || this.sessions.channelOperations?.size)
           throw new MemoryAdminError(
             "对话正在进行，请等待回复完成后再恢复记忆",
             409,
@@ -1402,16 +1426,10 @@ export class MemoryAdmin {
               )
             )
               continue;
-            validateMemoryState(
-              JSON.parse(
-                (
-                  await boundedRead(
-                    join(stage, ...entry.path.split("/")),
-                    MAX_SESSION_BYTES,
-                  )
-                ).toString("utf8"),
-              ),
-            );
+            const file = join(stage, ...entry.path.split("/"));
+            const state = JSON.parse((await boundedRead(file, MAX_SESSION_BYTES)).toString("utf8"));
+            validateMemoryState(state);
+            await this.protectRestoredDiary(entry.path, file, state);
           }
           await new MemoryEngine(stagedMemory).recoverSummaries();
           for (const persona of Object.values(

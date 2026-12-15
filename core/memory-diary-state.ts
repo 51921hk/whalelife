@@ -6,8 +6,19 @@ import { createHash } from "node:crypto";
 import { timestamp } from "./time.ts";
 import { isContextHistoryRow } from "./session-background.ts";
 
-export const DIARY_MAX_CHARS = 32000;
+// Storage guard for long outputs. Generation has its own per-request token budget.
+export const DIARY_MAX_CHARS = 1_536_000;
 export type DiaryFailure = { reason: string; at: string };
+/** A pending compression target. No prompt, credentials or generated prose. */
+export type DiaryJob = {
+  scope: string;
+  persona: string;
+  connection: string;
+  tail: string;
+  phase: "ready" | "sending" | "budget";
+  waitDay?: string;
+  maxInputTokens?: number;
+};
 export type DiaryEntry = {
   version: 1;
   id: string;
@@ -74,6 +85,16 @@ export function validDiarySources(entry: DiaryEntry, session: string, scope: str
     diarySourceRevision(selected) === entry.source_revision;
 }
 export function validateDiaryState(state: any) {
+  if (state.diary_job !== undefined) {
+    const job = state.diary_job;
+    if (!job || typeof job !== "object" || typeof job.persona !== "string" || !job.persona.trim() ||
+        typeof job.connection !== "string" || !/^[a-f0-9]{64}$/.test(job.connection) ||
+        !safe(job.tail) || !["ready", "sending", "budget"].includes(job.phase) ||
+        (job.phase === "budget" && (typeof job.waitDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(job.waitDay))) ||
+        (job.maxInputTokens !== undefined && (!Number.isSafeInteger(job.maxInputTokens) || job.maxInputTokens <= 0)))
+      throw Error("日记整理进度损坏");
+    validateDiaryScope(job.scope);
+  }
   if (state.diaries !== undefined) {
     if (!Array.isArray(state.diaries)) throw Error("日记列表损坏");
     state.diaries.forEach(validateDiaryEntry);

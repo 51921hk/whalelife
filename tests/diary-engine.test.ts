@@ -11,7 +11,7 @@ import { Memory } from "../core/memory.ts";
 import { MemoryEngine, MAX_DAILY_MEMORY_TOKENS, validateMemoryState, estimateTokens } from "../core/memory-engine.ts";
 import { MemoryAdmin } from "../core/memory-admin.ts";
 import { TOOL_TEXT_NOTICE } from "../core/tool-protocol-text.ts";
-import { diaryContext, diaryRequestPlan, diarySourceRevision, writeDiary, type DiaryEntry } from "../core/memory-diary.ts";
+import { DIARY_MAX_CHARS, diaryContext, diaryRequestPlan, diarySourceRevision, writeDiary, type DiaryEntry } from "../core/memory-diary.ts";
 import { collectTimes } from "../core/time.ts";
 import { nextBatch } from "../core/memory-lifecycle.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
@@ -617,7 +617,7 @@ test("optional diary state preserves old fixtures and validates new fields at re
   const saved = JSON.parse(await readFile(file, "utf8"));
   assert.equal(saved.diaries.length, 1); assert.equal(saved.summaries && Object.keys(saved.summaries).length, 0);
   for (const patch of [{ source_ids: [] }, { source_ids: ["bad:id"] }, { source_revision: "bad" },
-    { session: "../escape" }, { scope: "unknown" }, { created_at: "yesterday" }, { text: "字".repeat(32001) }]) {
+    { session: "../escape" }, { scope: "unknown" }, { created_at: "yesterday" }, { text: "字".repeat(DIARY_MAX_CHARS + 1) }]) {
     const broken = structuredClone(saved); Object.assign(broken.diaries[0], patch);
     assert.throws(() => validateMemoryState(broken));
   }

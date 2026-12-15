@@ -14,6 +14,12 @@ import { contextPolicy, validateContext } from "../core/session-context.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
 import { fittingDiaryPrefix } from "../core/context-material.ts";
 
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 test("maintenance capacity fits complete exchanges without splitting an oversized exchange", () => {
   const rows = ["user", "assistant", "user", "assistant", "user", "assistant"].map(role => ({ role }));
   assert.deepEqual(fittingDiaryPrefix(rows, candidate => candidate.length <= 5), rows.slice(0, 4));
@@ -82,11 +88,18 @@ test("large windows cap a diary by both the serialized input and the available d
 
 test("1M window with 331 old messages: daily allowance, restart, no per-chat charging, then a disjoint next batch", async t => {
   const f = await fixture(t, true, 1048576, true);
+  f.config.models[0].model = "deepseek-flash";
+  const chat = f.services.llm.chat;
+  f.services.llm.chat = async (request: any) => {
+    const result = await chat(request);
+    return request.max_tokens ? { ...result, usage: { prompt_tokens: 16000, completion_tokens: 4000 } } : result;
+  };
   await f.engine.settings("one", { ...(await f.engine.state("one")).settings, daily_memory_tokens: 20000 }, []);
   await f.seed(331, 1760);
   const original = await f.memory.readSession("one");
   const firstReply = "本轮问题不会被整理";
   await f.sessions.chat("one", firstReply, () => {});
+  await f.sessions.diaries.wait("one");
   const requests = () => f.calls.filter(c => c.max_tokens);
   assert.equal(requests().length, 1);
   const initial = requests()[0], records = JSON.parse(initial.messages[1].content).records;
@@ -98,15 +111,24 @@ test("1M window with 331 old messages: daily allowance, restart, no per-chat cha
   assert.deepEqual(first.source_ids, original.slice(0, records.length).map(r => r.id));
   assert.equal(first.history_tail_id, original.at(-1).id);
   assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! >= 80);
+  assert.equal((await f.sessions.contextStatus("one")).diary.progress, "waiting");
+  assert.equal(remainingMemoryTokens(await f.engine.state("one")), 0);
+  await f.sessions.close();
   const engine = new MemoryEngine(f.memory);
   const restarted = new Sessions(f.root, f.config, { ...f.services, memoryEngine: engine });
   t.after(() => restarted.close());
+  for (const id of await engine.recoverSummaries()) restarted.diaries.start(id);
+  await restarted.diaries.wait("one");
   for (const text of ["接着聊", "换个话题", "好"]) await restarted.chat("one", text, () => {});
   assert.equal(requests().length, 1);
-  await f.seed(2, 1800);
-  await restarted.chat("one", "已经有足够新内容", () => {});
+  await engine.updateMemoryBudget("one", { unlimited_memory_tokens: true });
+  restarted.diaries.start("one", undefined, true);
+  await restarted.diaries.wait("one");
   assert.equal(requests().length, 2);
+  assert.ok(requests()[1].max_tokens > 8192);
   const state = await engine.state("one");
+  assert.equal(state.diary_job, undefined);
+  assert.ok((await restarted.contextStatus("one")).context_estimate.percent! <= 50);
   assert.equal(state.diaries.length, 2);
   assert.equal(state.usage.memory.requests, 2);
   assert.equal(state.diaries[1].source_ids[0], original[records.length].id);
@@ -125,29 +147,189 @@ test("automatic diary respects the session retry switch and never reruns chat", 
     return request.max_tokens && ++generation === 1 ? { ...result, finish_reason: "length" } : result;
   };
   await f.sessions.chat("one", "正在问的问题", () => {});
+  await f.sessions.diaries.wait("one");
   const requests = f.calls.filter(c => c.max_tokens);
-  assert.equal(requests.length, 2);
-  assert.equal(f.calls.length, 3);
+  assert.ok(requests.length >= 2);
+  assert.equal(f.calls.length, requests.length + 1);
   const [before, after] = requests.map(req => JSON.parse(req.messages[1].content).records);
   assert.ok(after.length > 0 && after.length < before.length);
   assert.deepEqual(after, before.slice(0, after.length));
   const state = await f.engine.state("one");
-  assert.equal(state.diaries.length, 1);
+  assert.equal(state.diaries.length, requests.length - 1);
   assert.deepEqual(state.diaries[0].source_ids, after.map((x: any) => x.id));
-  assert.ok(JSON.stringify(f.calls.at(-1)).includes(before[after.length].text));
-  assert.equal(state.usage.memory.requests, 2);
+  assert.ok(JSON.stringify(f.calls.find(c => !c.max_tokens)).includes(before[after.length].text));
+  assert.equal(state.usage.memory.requests, requests.length);
   assert.equal(state.usage.chat.requests, 1);
+  assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! <= 50);
+  assert.equal(state.diary_job, undefined);
+});
+
+test("1M official connection with unlimited allowance reaches 50% from 80% in a single request", async t => {
+  const f = await fixture(t, true, 1048576, true);
+  f.config.models[0].model = "deepseek-flash";
+  await f.engine.updateMemoryBudget("one", { unlimited_memory_tokens: true });
+  await f.seed(140, 4000);
+  const initial = await f.sessions.contextStatus("one");
+  assert.ok(initial.context_estimate.percent! >= 80 && initial.context_estimate.percent! < 90);
+  await f.sessions.chat("one", "这一轮不应进入日记", () => {});
+  await f.sessions.diaries.wait("one");
+  const requests = f.calls.filter(c => c.max_tokens);
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].max_tokens > 30000);
+  assert.doesNotMatch(JSON.stringify(requests[0]), /这一轮不应进入日记/);
+  const status = await f.sessions.contextStatus("one");
+  assert.ok(status.context_estimate.percent! <= 50);
+  assert.equal(status.diary.count, 1);
+  assert.equal(status.diary.budget_used, 125);
+  assert.ok("budget_unlimited" in status.diary && status.diary.budget_unlimited);
+  assert.equal(status.diary.progress, undefined);
+  assert.equal((await f.memory.readSession("one")).length, 142);
+});
+
+test("slow diary does not block new chat, extend the paid input or fork another generation", async t => {
+  const f = await fixture(t, true, 128000);
+  await f.seed(60, 1200);
+  const started = gate(), complete = gate();
+  const chat = f.services.llm.chat;
+  f.services.llm.chat = async (request: any) => {
+    const result = await chat(request);
+    if (request.max_tokens) {
+      started.resolve();
+      await complete.promise;
+    }
+    return result;
+  };
+  try {
+    await f.sessions.chat("one", "当轮提问", () => {});
+    await started.promise;
+    assert.equal((await f.sessions.contextStatus("one")).diary.progress, "running");
+    await f.sessions.chat("one", "又来了新问题", () => {});
+    assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+    assert.equal(f.calls.filter(c => !c.max_tokens).length, 2);
+    assert.equal((await f.engine.state("one")).diary_job?.phase, "sending");
+  } finally { complete.resolve(); }
+  await f.sessions.diaries.wait("one");
+  const state = await f.engine.state("one");
+  assert.ok(state.diaries.length >= 2, "unknown output limit requires fallback batches");
+  const covered = state.diaries.flatMap(d => d.source_ids);
+  assert.deepEqual(covered, (await f.memory.readSession("one")).slice(0, covered.length).map(row => row.id));
+  assert.doesNotMatch(JSON.stringify(f.calls.filter(c => c.max_tokens)), /当轮提问|又来了新问题/);
+  assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! <= 50);
+  assert.equal(state.diary_job, undefined);
+});
+
+test("a disabled retry switch stops a paid retry even during the first generation", async t => {
+  const f = await fixture(t, true, 128000);
+  await f.seed(60, 1200);
+  const policy = contextPolicy(f.config.memory);
+  await f.sessions.updateContext("one", { ...policy, diary_retry_on_length: true });
+  const started = gate(), complete = gate();
+  const chat = f.services.llm.chat;
+  f.services.llm.chat = async (request: any) => {
+    const result = await chat(request);
+    if (!request.max_tokens) return result;
+    started.resolve();
+    await complete.promise;
+    return { ...result, finish_reason: "length" };
+  };
+  try {
+    await f.sessions.chat("one", "继续", () => {});
+    await started.promise;
+    await f.sessions.updateContext("one", policy);
+  } finally { complete.resolve(); }
+  await f.sessions.diaries.wait("one");
+  const state = await f.engine.state("one");
+  assert.equal(state.usage.memory.requests, 1);
+  assert.equal(state.diaries.length, 0);
+  assert.match(state.diary_failures.session.reason, /截断/);
+});
+
+test("an interrupted paid attempt never replays on boot or ordinary chat, recovery can change model", async t => {
+  const f = await fixture(t, true, 20000);
+  await f.seed(2, 5200);
+  const rows = await f.memory.readSession("one");
+  await f.engine.saveDiaryJob("one", { scope: "session", persona: "one", connection: "a".repeat(64),
+    tail: rows.at(-1).id, phase: "sending" });
+  for (const id of await f.engine.recoverSummaries()) f.sessions.diaries.start(id);
+  await f.sessions.diaries.wait("one");
+  assert.match((await f.engine.state("one")).diary_failures.session.reason, /未自动重发/);
+  await f.sessions.chat("one", "还没确认费用", () => {});
+  assert.equal(f.calls.filter(c => c.max_tokens).length, 0);
+  assert.deepEqual(await f.engine.recoverSummaries(), []);
+  await f.sessions.retryDiary("one");
+  await f.sessions.chat("one", "明确恢复", () => {});
+  await f.sessions.diaries.wait("one");
+  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  assert.deepEqual((await f.engine.state("one")).diaries[0].source_ids, rows.map(row => row.id));
+});
+
+test("exhausted allowance wakes up across UTC midnight without a new chat", async t => {
+  const f = await fixture(t, true, 20000);
+  await f.seed(2, 5200);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-10T23:59:50Z") });
+  await f.engine.updateMemoryBudget("one", { daily_memory_tokens: 20000 });
+  assert.ok(await f.engine.reserveConsolidation("one", 20000));
+  await f.sessions.chat("one", "继续", () => {});
+  await f.sessions.diaries.wait("one");
+  assert.equal(f.calls.filter(c => c.max_tokens).length, 0);
+  assert.equal((await f.engine.state("one")).diary_job?.phase, "budget");
+  t.mock.timers.tick(12000);
+  await f.sessions.diaries.wait("one");
+  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  const state = await f.engine.state("one");
+  assert.equal(state.daily.reserved, 125);
+  assert.equal(state.diary_job, undefined);
+  assert.equal(state.diaries.length, 1);
 });
 
 test("no paid diary request when removing the entire affordable prefix cannot unblock chat", async t => {
   const f = await fixture(t, true, 128000);
   await f.seed(80, 1500);
+  await f.engine.updateMemoryBudget("one", { daily_memory_tokens: 20000 });
   await assert.rejects(f.sessions.chat("one", "保留这次输入", () => {}), /未发起本次日记请求/);
   const state = await f.engine.state("one");
   assert.equal(f.calls.length, 0);
   assert.equal(state.usage.memory.requests, 0);
   assert.deepEqual(state.diary_failures, {});
   assert.equal((await f.memory.readSession("one")).at(-1).text, "保留这次输入");
+});
+
+test("a large new message that cannot fit the target by itself never causes paid archival of all earlier text", async t => {
+  const f = await fixture(t, true, 10000);
+  await f.seed(10, 400);
+  const text = "新".repeat(3600);
+  await assert.rejects(f.sessions.chat("one", text, () => {}), /当前上下文已达到/);
+  await f.sessions.diaries.wait("one");
+  assert.equal(f.calls.length, 0);
+  const state = await f.engine.state("one");
+  assert.match(state.diary_failures.session.reason, /目标无法达到/);
+  assert.equal(state.daily.reserved, 0);
+  assert.equal((await f.memory.readSession("one")).at(-1).text, text);
+});
+
+test("turning off an active diary cancels further work, keeps the raw messages and retains the sent reservation", async t => {
+  const f = await fixture(t, true, 20000);
+  await f.seed(2, 5200);
+  const started = gate();
+  const chat = f.services.llm.chat;
+  f.services.llm.chat = async (request: any) => {
+    if (!request.max_tokens) return chat(request);
+    started.resolve();
+    request.signal.throwIfAborted();
+    return new Promise((_, reject) => request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true }));
+  };
+  await f.sessions.chat("one", "继续", () => {});
+  await started.promise;
+  const sent = (await f.engine.state("one")).daily.reserved;
+  assert.ok(sent > 0);
+  await f.sessions.updateContext("one", { ...contextPolicy(f.config.memory), diary_enabled: false });
+  const state = await f.engine.state("one");
+  assert.equal(state.diaries.length, 0);
+  assert.equal(state.daily.reserved, sent);
+  assert.equal(state.usage.memory.requests, 1);
+  assert.equal(state.diary_job, undefined);
+  assert.deepEqual(await f.engine.recoverSummaries(), []);
+  assert.deepEqual((await f.memory.readSession("one")).map(row => row.role), ["user", "assistant", "user", "assistant"]);
 });
 
 test("automatic diary defaults off; new switch overrides legacy fields while old clients remain compatible", () => {
@@ -202,11 +384,15 @@ for (const cached of [false, true]) test(`diary triggers by occupation and stays
   const f = await fixture(t, true, 10000, cached);
   await f.seed(12);
   await f.sessions.chat("one", "继续", () => {});
-  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  await f.sessions.diaries.wait("one");
+  const generations = f.calls.filter(c => c.max_tokens).length;
+  assert.ok(generations >= 1);
   const state = await f.engine.state("one");
-  assert.equal(state.diaries?.length, 1);
-  const original = await f.memory.readSession("one"), ids = new Set(state.diaries![0].source_ids);
-  const messages = f.calls.find(c => !c.max_tokens).messages;
+  assert.equal(state.diaries?.length, generations);
+  assert.equal(state.diary_job, undefined);
+  const original = await f.memory.readSession("one"), ids = new Set(state.diaries!.flatMap(entry => entry.source_ids));
+  await f.sessions.chat("one", "写好后再聊", () => {});
+  const messages = f.calls.findLast(c => !c.max_tokens).messages;
   const chat = JSON.stringify(messages);
   assert.equal(messages.filter((message: any) => message.role === "system").length, cached ? 3 : 1);
   if (cached) {
@@ -221,19 +407,19 @@ for (const cached of [false, true]) test(`diary triggers by occupation and stays
   const firstDiary = structuredClone(state.diaries![0]);
   f.config.channels.web.persona = "two";
   await f.sessions.chat("one", "换人格继续", () => {});
-  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  assert.equal(f.calls.filter(c => c.max_tokens).length, generations);
   const before = await f.sessions.contextStatus("one");
   await f.sessions.updateContext("one", { ...before.policy, diary_enabled: false });
   f.config.models[0].context_window = Math.ceil(before.context_estimate.total_tokens / 0.85);
   const disabled = await f.sessions.contextStatus("one");
   assert.equal(disabled.diary.enabled, false);
   assert.ok(disabled.context_estimate.percent! >= 80, "the next turn would be eligible for automatic generation if enabled");
-  assert.equal(disabled.diary.count, 1); assert.equal(disabled.diary.covered_messages, ids.size);
+  assert.equal(disabled.diary.count, generations); assert.equal(disabled.diary.covered_messages, ids.size);
   await f.sessions.chat("one", "关闭自动生成后继续", () => {});
   assert.match(JSON.stringify(f.calls.at(-1).messages), /【长期日记/);
   for (const row of original.filter(r => ids.has(r.id)))
     assert.ok(!JSON.stringify(f.calls.at(-1).messages).includes(row.text), "switching off cannot restore already covered raw history");
-  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  assert.equal(f.calls.filter(c => c.max_tokens).length, generations);
   assert.deepEqual((await f.engine.state("one")).diaries![0], firstDiary);
   await assert.rejects(f.sessions.retryDiary("one"), /先启用/);
   await f.sessions.updateContext("one", { ...(await f.sessions.contextStatus("one")).policy, history_enabled: false });
@@ -246,12 +432,14 @@ test("failed diary pauses across subsequent chats and resumes only explicitly, w
   await f.seed(18, 400);
   f.diaryText("INVALID JSON");
   await f.sessions.chat("one", "继续", () => {});
+  await f.sessions.diaries.wait("one");
   await f.sessions.chat("one", "再继续", () => {});
   assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
   assert.ok((await f.sessions.contextStatus("one")).diary.paused);
   f.diaryText(JSON.stringify({ diary: "用户约定的暗号是蓝帆5921；本次讨论过多个路线阶段，未形成其他新约定。" }));
   await f.sessions.retryDiary("one");
   await f.sessions.chat("one", "明确恢复以后继续", () => {});
+  await f.sessions.diaries.wait("one");
   assert.equal(f.calls.filter(c => c.max_tokens).length, 2);
   assert.equal((await f.engine.state("one")).diaries?.length, 1);
 });
@@ -271,10 +459,13 @@ test("a single completed large exchange can become a diary while current input r
   const f = await fixture(t, true, 20000);
   await f.seed(2, 5200);
   await f.sessions.chat("one", "这一条新问题绝不归档", () => {});
+  await f.sessions.diaries.wait("one");
   assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
   assert.equal((await f.engine.state("one")).diaries?.[0].source_ids.length, 2);
   const maintenance = JSON.stringify(f.calls.find(c => c.max_tokens).messages);
-  const chat = JSON.stringify(f.calls.find(c => !c.max_tokens).messages);
+  assert.match(JSON.stringify(f.calls.find(c => !c.max_tokens).messages), /这一条新问题绝不归档/);
+  await f.sessions.chat("one", "继续上个问题", () => {});
+  const chat = JSON.stringify(f.calls.findLast(c => !c.max_tokens).messages);
   assert.doesNotMatch(maintenance, /这一条新问题绝不归档/);
   assert.match(chat, /这一条新问题绝不归档/);
   assert.doesNotMatch(chat, /原文编号0/);

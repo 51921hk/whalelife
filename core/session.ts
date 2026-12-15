@@ -21,17 +21,18 @@ import { taskReference, type TransientTaskSnapshot } from "./session-task.ts";
 import { timezone, timeContext, timeLabel, messageTime, summaryTime, TIME_GUIDANCE } from "./time.ts";
 import { safeId } from "./memory.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { estimateTokens, remainingMemoryTokens } from "./memory-engine.ts";
+import { estimateTokens, remainingMemoryTokens, MAX_DAILY_MEMORY_TOKENS } from "./memory-engine.ts";
 import type { ChannelRoute } from "./channels.ts";
 import { shortSummaryKey, shortContext, compressShort, consolidateLong, shouldDeferShortToLong } from "./memory-lifecycle.ts";
-import { attribution, historyTail, originNote, originOf, renderHistory, speakerOf, speakerText } from "./provenance.ts";
+import { attribution, historyTail, originNote, originOf, speakerOf, speakerText } from "./provenance.ts";
 import { normalizeSenderProfile } from "./sender-profile.ts";
 import { SessionQueue, type QueuePolicy } from "./session-queue.ts";
 import { TRANSIENT_REPLY, type ToolTurn } from "./tool-retention.ts";
 import type { TurnInput, TurnMessage } from "./turn-input.ts";
 import { resolveModelContext } from "./model-context.ts";
-import { diaryContext, planDiaryBatch, waitingForDiaryHistory, writeDiary, type DiaryContext } from "./memory-diary.ts";
-import { contextFrame, historyEntry, recalledMaterial, sessionContextLayout } from "./context-material.ts";
+import { diaryContext, waitingForDiaryHistory, type DiaryContext } from "./memory-diary.ts";
+import { diaryConnection, DiaryRunner } from "./diary-runner.ts";
+import { contextFrame, fittingDiaryPrefix, historyEntry, recalledMaterial, sessionContextLayout } from "./context-material.ts";
 import {
   contextPolicy,
   validateContext,
@@ -45,9 +46,14 @@ const FACT_WRITE_TOOLS = new Set(["remember_fact", "edit_facts"]);
 function estimatedRequestTokens(messages: ChatMessage[], tools: unknown[], language?: "zh") {
   return estimateTokens(promptText(reasoningLanguageMessages(messages, language)) + JSON.stringify(tools));
 }
+function needsDiaryBudget(state: any, enabled?: boolean) {
+  return !enabled && !!state && !state.settings.memory_budget_selected && !state.settings.unlimited_memory_tokens &&
+    (state.settings.daily_memory_tokens ?? 20000) === 20000 && !state.diaries?.length && !state.usage?.memory?.requests;
+}
 
 export class Sessions {
   readonly contextProviders: SessionContextProviders;
+  readonly diaries: DiaryRunner;
   memoryMaintenance = false;
   blockedSessions = new Set<string>();
   modelLimits = new Map<string, { value: number | null; until: number }>();
@@ -65,13 +71,18 @@ export class Sessions {
     this.config = config;
     this.services = services;
     this.contextProviders = new SessionContextProviders(config.plugin_runtime?.callTimeoutMs);
+    this.diaries = new DiaryRunner(services, async (id, job, signal) => {
+      const view = await this.measureContext(id, signal, { persona: job.persona }, job.tail);
+      return { ...view, total: view.status.context_estimate.total_tokens };
+    }, id => this.memoryMaintenance || this.blockedSessions.has(id));
   }
   beginClose() {
     this.controller.abort(Error("会话服务已关闭"));
+    this.diaries.stop();
   }
   async close() {
     this.beginClose();
-    await Promise.allSettled([...this.flights]);
+    await Promise.allSettled([...this.flights, this.diaries.drain()]);
   }
   private async operation<T>(externalSignal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const signal = AbortSignal.any([this.controller.signal, ...(externalSignal ? [externalSignal] : [])]);
@@ -129,9 +140,9 @@ export class Sessions {
     return Math.max(512, legacy ? Math.min(4096, value) : value);
   }
   async contextStatus(id: string, route?: ChannelRoute) {
-    return this.operation(route?.signal, (signal) => this.readContextStatus(id, signal, route));
+    return this.operation(route?.signal, async signal => (await this.measureContext(id, signal, route)).status);
   }
-  private async readContextStatus(id: string, signal: AbortSignal, route?: ChannelRoute) {
+  private async measureContext(id: string, signal: AbortSignal, route?: Partial<ChannelRoute>, planningTail?: string) {
     signal.throwIfAborted();
     safeId(id);
     const meta = await this.services.memory.sessionMeta(id);
@@ -202,6 +213,17 @@ export class Sessions {
       timeContext(zone, previewAt, policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false));
     const estimatedInput = estimatedRequestTokens(preview.messages, toolList, p.provider.reasoning_language);
     const reservedOutput = this.outputReserve(p.provider, legacy);
+    // Even removing every complete exchange from the original range cannot
+    // shrink a later message, an unfinished question or the fixed materials.
+    const removable = planningTail ? fittingDiaryPrefix(
+      selected.slice(0, selected.findIndex(row => row.id === planningTail) + 1), () => true).length : 0;
+    const fixed = planningTail ? estimatedRequestTokens(contextFrame(materials, previewRows.slice(removable), reference,
+      timeContext(zone, previewAt, policy.history_enabled ? history : []), sessionContextLayout(p.provider, legacy, false)).messages,
+      toolList, p.provider.reasoning_language) + reservedOutput : 0;
+    const currentJob = state?.diary_job?.scope === scope ? state.diary_job : undefined;
+    const progress: "paused" | "running" | "waiting" | undefined = diary.paused ? "paused" :
+      this.diaries.busy(id) && (!state?.diary_job || currentJob) ? "running" :
+      currentJob?.phase === "budget" ? "waiting" : undefined;
     const memoryRevision = engine
       ? await engine.contextRevision(id, storedRows)
       : undefined;
@@ -216,7 +238,12 @@ export class Sessions {
         remaining_messages: selected.length, chars: diaryApplied ? diary.entries.reduce((sum, entry) => sum + Array.from(entry.text).length, 0) : 0,
         invalid: diary.invalid, enabled: !!policy.diary_enabled, ...(diary.paused ? { paused: diary.paused } : {}),
         ...(typeof last?.memory_notice === "string" ? { notice: last.memory_notice } : {}),
-        budget_remaining: remainingMemoryTokens(state) },
+        ...(progress ? { progress } : {}),
+        daily_memory_tokens: state?.settings.daily_memory_tokens ?? 20000,
+        budget_used: state?.daily?.day === new Date().toISOString().slice(0, 10) ? state.daily.reserved : 0,
+        ...(needsDiaryBudget(state, policy.diary_enabled) ? { budget_choice_required: true } : {}),
+        ...(state?.settings.unlimited_memory_tokens ? { budget_unlimited: true, budget_remaining: Number.MAX_SAFE_INTEGER }
+          : { budget_remaining: remainingMemoryTokens(state) }) },
       memory_window: {
         short_term_messages: window.short.filter((row: any) => row.type === "message").length,
         long_term_messages: window.long.filter((row: any) => row.type === "message").length,
@@ -249,9 +276,10 @@ export class Sessions {
         : null,
     };
     signal.throwIfAborted();
-    return status;
+    return { status, policy, state, scope, diary, reference, zone, provider: p.provider, limit: limit.tokens,
+      reserve: reservedOutput, fixed };
   }
-  async updateContext(id: string, input: any) {
+  async updateContext(id: string, input: any, budget?: { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean }) {
     safeId(id);
     if (
       this.memoryMaintenance ||
@@ -261,17 +289,33 @@ export class Sessions {
     )
       throw Error("会话正在处理，请结束后修改上下文");
     const policy = validateContext(input);
-    this.blockedSessions.add(id);
+    this.locks.add(id);
     try {
+      const engine = this.services.memoryEngine;
+      const meta = await this.services.memory.sessionMeta(id);
+      const old = contextPolicy(this.config.memory, meta?.context);
+      const state = engine && await engine.state(id);
+      const first = needsDiaryBudget(state, old.diary_enabled) && policy.diary_enabled;
+      if (first && budget?.unlimited_memory_tokens !== true &&
+          !(budget?.unlimited_memory_tokens === false && Number.isSafeInteger(budget.daily_memory_tokens) &&
+            budget.daily_memory_tokens! > 0 && budget.daily_memory_tokens! <= MAX_DAILY_MEMORY_TOKENS))
+        throw Error("首次开启自动日记，请选择每日整理限额（1–10000000）或明确选择不限额。整理会消耗模型 token。");
+      if (first) await engine.updateMemoryBudget(id, budget);
+      if (old.diary_enabled && !policy.diary_enabled && needsDiaryBudget(state, false))
+        await engine.updateMemoryBudget(id, { daily_memory_tokens: state.settings.daily_memory_tokens ?? 20000 });
+      if (!policy.diary_enabled || !policy.history_enabled || old.history_scope !== policy.history_scope) {
+        await this.diaries.cancel(id);
+        if (engine && (await engine.state(id)).diary_job) await engine.saveDiaryJob(id);
+      }
       await this.services.memory.saveSessionMeta(id, { context: policy });
     } finally {
-      this.blockedSessions.delete(id);
+      this.locks.delete(id);
     }
     return this.contextStatus(id);
   }
   async retryDiary(id: string) {
     safeId(id);
-    if (this.memoryMaintenance || this.blockedSessions.has(id) || this.locks.has(id) || this.channelOperations.has(id))
+    if (this.memoryMaintenance || this.blockedSessions.has(id) || this.locks.has(id) || this.channelOperations.has(id) || this.diaries.busy(id))
       throw Error("会话正在处理，请结束后恢复日记整理");
     // The session lock excludes conversations/restore; blockedSessions would reject
     // our own engine write through the maintenance guard wired by boot().
@@ -282,7 +326,8 @@ export class Sessions {
       if (!meta || meta.deleted) throw Error("会话不存在或已删除");
       const policy = contextPolicy(this.config.memory, meta.context);
       if (!policy.diary_enabled) throw Error("请先启用该会话的自动日记整理");
-      await this.services.memoryEngine.retryDiary(id, policy.history_scope === "persona" ? "persona:" + p.revision : "session");
+      const scope = policy.history_scope === "persona" ? "persona:" + p.revision : "session";
+      await this.services.memoryEngine.retryDiary(id, scope, { persona: p.id, connection: diaryConnection(p.provider) });
     } finally { this.locks.delete(id); }
     return this.contextStatus(id);
   }
@@ -637,34 +682,34 @@ export class Sessions {
       let memoryNotice: string | undefined;
       if (!legacy && diaryEnabled && engine) {
         const inputTokens = requestTokens(assembled());
+        const tailId = diary.remaining.at(-1)?.id;
         if (!limit.tokens) memoryNotice = "模型未提供上下文容量，请在模型服务中填写上限；本轮未自动压缩。";
-        else if (inputTokens + reserve >= limit.tokens * policy.compression_trigger_percent! / 100) {
-          const target = limit.tokens * policy.compression_target_percent! / 100 - reserve;
-          if (diary.paused) memoryNotice = "日记整理已暂停：" + diary.paused.reason;
-          else if (requestTokens(assembled([])) >= target)
-            memoryNotice = "已有日记和固定内容已接近压后目标；不会再次压缩旧日记，请提高目标比例或封存后新建会话。";
-          else if (inputTokens <= requestBudget && waitingForDiaryHistory(shortRows, diary.lastHistoryId, limit.tokens))
-            memoryNotice = "近期已写入日记，等待更多新对话后再整理。";
-          else {
-            const batch = planDiaryBatch({ rows: diary.remaining, scope, timezone: zone,
-              limit: limit.tokens, requestBudget, remaining: remainingMemoryTokens(memoryState),
-              reduction: inputTokens - target, reasoningLanguage: p.provider.reasoning_language,
-              cost: rows => estimateTokens(JSON.stringify(renderHistory(rows.map(historyEntry), zone, historyReference))) });
-            if (!batch.rows.length) memoryNotice = batch.reason;
-            else {
-              const result = await writeDiary({ services: this.services, id, scope, rows: batch.rows,
-                provider: p.provider, limit: limit.tokens, outputTokens: batch.outputTokens, signal, timezone: zone,
-                canFreeSpace: count => inputTokens <= requestBudget || requestTokens(assembled(recent.slice(count))) < requestBudget,
-                historyTailId: shortRows.at(-1)?.id, retryOnLength: policy.diary_retry_on_length });
-              memoryNotice = result.reason;
-              diary = await diaryContext(engine, id, scope, shortRows);
-              recent = diary.remaining.map(historyEntry);
-              if (result.status === "written" && requestTokens(assembled()) > target)
-                memoryNotice = "日记已保存；为保留信息，本次尚未降到目标占用，不会立即追加压缩请求。";
-              await execution?.write("memory_diary", { status: result.status,
-                sources: result.entry?.source_ids.length ?? batch.rows.length, reason: result.reason,
-                ...(result.retried ? { retried: true } : {}) });
-            }
+        else if (diary.paused) memoryNotice = "日记整理已暂停：" + diary.paused.reason;
+        else if (memoryState.diary_job?.scope === scope ||
+            inputTokens + reserve >= limit.tokens * policy.compression_trigger_percent! / 100) {
+          if (memoryState.diary_job && !memoryState.diary_failures?.[memoryState.diary_job.scope]) {
+            if (memoryState.diary_job.phase !== "budget" ||
+                memoryState.diary_job.waitDay !== new Date().toISOString().slice(0, 10))
+              this.diaries.start(id);
+          } else if (inputTokens - requestBudget > remainingMemoryTokens(memoryState)) {
+            memoryNotice = "今日剩余整理额度不足以腾出本轮所需空间，未发起本次日记请求。";
+          } else if (typeof tailId === "string" && (inputTokens > requestBudget ||
+              !waitingForDiaryHistory(shortRows, diary.lastHistoryId, limit.tokens))) {
+            this.diaries.start(id, { scope, persona: p.id, connection: diaryConnection(p.provider),
+              tail: tailId, phase: "ready" });
+          }
+          // Normal requests use their immutable history snapshot immediately. Only
+          // an already-full window may briefly wait for space, never a long generation.
+          if (inputTokens > requestBudget) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([this.diaries.wait(id), new Promise<void>(done => { timer = setTimeout(done, 1500); })]);
+            } finally { clearTimeout(timer); }
+            signal.throwIfAborted();
+            diary = await diaryContext(engine, id, scope, shortRows);
+            recent = diary.remaining.map(historyEntry);
+            memoryNotice ??= diary.paused?.reason ?? (this.diaries.busy(id) ? "后台正在整理日记，请稍后继续。" :
+              "请检查日记整理进度和今日剩余额度。");
           }
         }
       }

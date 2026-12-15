@@ -229,7 +229,9 @@ export interface SessionContext {
   context_estimate?: { input_tokens: number; reserved_output_tokens: number; total_tokens: number;
     percent: number | null; source: "estimate" };
   diary?: { count: number; covered_messages: number; remaining_messages: number; chars: number;
-    invalid: number; enabled: boolean; paused?: { reason: string; at: string }; notice?: string; budget_remaining: number };
+    invalid: number; enabled: boolean; paused?: { reason: string; at: string }; notice?: string; budget_remaining: number;
+    budget_unlimited?: boolean; daily_memory_tokens?: number; budget_used?: number; budget_choice_required?: boolean;
+    progress?: "running" | "waiting" | "paused" };
   id: string;
   name: string | null;
   persona: string;

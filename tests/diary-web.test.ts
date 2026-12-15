@@ -66,6 +66,100 @@ async function setDiaryGeneration(f: Awaited<ReturnType<typeof fixture>>, enable
   return response.json();
 }
 
+async function budgetSession(f: Awaited<ReturnType<typeof fixture>>, id: string, enabled = false) {
+  await f.app.memory.saveSessionMeta(id, { context: { diary_enabled: enabled } });
+  const read = async () => {
+    const response = await f.get("/api/session/context?id=" + encodeURIComponent(id));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const post = (diary_enabled: boolean, diary_budget?: unknown) => f.post("/api/session/context", {
+    id, context: { diary_enabled, history_enabled: true, include_facts: true, history_scope: "session",
+      compression_trigger_percent: 80, compression_target_percent: 50 },
+    ...(diary_budget === undefined ? {} : { diary_budget }),
+  });
+  const save = async (on: boolean, budget?: unknown) => {
+    const response = await post(on, budget);
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  return { read, post, save };
+}
+
+test("HTTP first activation prompts for a daily diary budget and refuses absent or invalid choices without changes", async t => {
+  const f = await fixture(t), session = await budgetSession(f, "new");
+  const initial = await session.read();
+  assert.equal(initial.policy.diary_enabled, false);
+  assert.equal(initial.diary.budget_choice_required, true);
+  assert.equal(initial.diary.daily_memory_tokens, 20000);
+  assert.equal(initial.diary.budget_used, 0);
+  assert.equal((await session.save(false)).diary.budget_choice_required, true, "saving while off needs no choice");
+  const before = await f.app.memoryEngine.state("new");
+  for (const invalid of [undefined, null, {}, { daily_memory_tokens: 20000 }, { unlimited_memory_tokens: "true" },
+    ...[0, -1, 1.5, "5000", 10000001].map(daily_memory_tokens => ({ daily_memory_tokens, unlimited_memory_tokens: false }))]) {
+    const refused = await session.post(true, invalid);
+    assert.equal(refused.status, 400, JSON.stringify(invalid));
+    const { error } = await refused.json();
+    assert.match(error, /首次开启自动日记.*限额.*1–10000000.*不限额.*token/);
+  }
+  const after = await session.read();
+  assert.equal(after.policy.diary_enabled, false);
+  assert.equal(after.diary.budget_choice_required, true);
+  assert.deepEqual(await f.app.memoryEngine.state("new"), before);
+  assert.equal(f.requests.length, 0);
+});
+
+test("HTTP first activation persists explicit limits and unlimited use across toggles for each selected archive", async t => {
+  const f = await fixture(t), other = await f.app.memoryEngine.state("one");
+  for (const limit of [1, 20000, 10000000, undefined]) {
+    const id = "budget-" + (limit ?? "unlimited"), session = await budgetSession(f, id);
+    const choice = limit === undefined ? { unlimited_memory_tokens: true }
+      : { daily_memory_tokens: limit, unlimited_memory_tokens: false };
+    const saved = await session.save(true, choice);
+    assert.equal(saved.policy.diary_enabled, true);
+    assert.equal(Object.hasOwn(saved.policy, "diary_budget"), false);
+    assert.equal(saved.diary.budget_choice_required, undefined);
+    assert.equal(saved.diary.budget_unlimited, limit === undefined ? true : undefined);
+    assert.equal(saved.diary.budget_remaining, limit ?? Number.MAX_SAFE_INTEGER);
+    assert.equal(saved.diary.budget_used, 0);
+    const { settings } = await f.app.memoryEngine.state(id);
+    assert.equal(settings.memory_budget_selected, true);
+    assert.equal(settings.daily_memory_tokens, limit ?? 20000);
+    assert.equal(settings.unlimited_memory_tokens, limit === undefined);
+    assert.equal((await session.save(false)).diary.budget_choice_required, undefined);
+    await session.save(true);
+    assert.deepEqual((await session.read()).diary, saved.diary);
+    assert.deepEqual((await f.app.memoryEngine.state(id)).settings, settings);
+  }
+  assert.deepEqual(await f.app.memoryEngine.state("one"), other);
+  assert.equal(f.requests.length, 0);
+});
+
+test("HTTP context edits preserve unmarked legacy zero and already enabled 20000 token budgets", async t => {
+  const f = await fixture(t);
+  for (const limit of [0, 20000]) {
+    const id = "legacy-" + limit, session = await budgetSession(f, id, limit === 20000);
+    // Persist the pre-selection settings shape, with no new marker and no earlier diary or usage.
+    const old = await f.app.memoryEngine.state(id);
+    old.settings.daily_memory_tokens = limit;
+    assert.equal(old.settings.memory_budget_selected, undefined);
+    const directory = join(f.app.memory.sessionDir(id), "knowledge");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "state.json"), JSON.stringify(old));
+    const original = await session.read();
+    assert.equal(original.diary.budget_choice_required, undefined);
+    assert.equal(original.diary.daily_memory_tokens, limit);
+    const saved = await session.save(true);
+    assert.equal(saved.policy.diary_enabled, true);
+    assert.equal(saved.diary.budget_remaining, limit);
+    assert.equal(saved.diary.budget_unlimited, undefined);
+    assert.deepEqual((await f.app.memoryEngine.state(id)).settings, old.settings);
+    assert.equal((await session.save(false)).diary.budget_choice_required, undefined);
+    assert.equal((await session.save(true)).diary.budget_remaining, limit);
+  }
+  assert.equal(f.requests.length, 0);
+});
+
 test("explicit draft discovery refreshes context metadata without applying draft capacity", async t => {
   const f = await fixture(t);
   const configBefore = await readFile(join(f.root, "config/config.json"), "utf8");
@@ -254,5 +348,70 @@ test("restore rejects malformed diary references before replacing live files and
   assert.equal(status.diary.remaining_messages, 3);
   const listed = (await (await f.get("/api/memory/summaries")).json()).items[0];
   assert.equal(listed.status, "needs_rebuild"); assert.equal(listed.available, false);
+  assert.equal(f.requests.length, 0);
+});
+
+test("restoring a backup pauses pending diaries without refunding today's work or changing other sessions", async t => {
+  const f = await fixture(t), engine = f.app.memoryEngine;
+  const day = new Date().toISOString().slice(0, 10);
+  const job = { scope: "session", persona: "synthetic", connection: "a".repeat(64), tail: f.rows.at(-1).id };
+  await engine.saveDiaryJob("one", { ...job, phase: "ready" });
+  await engine.saveDiaryJob("waiting", { ...job, phase: "budget", waitDay: day });
+  await engine.saveDiaryJob("inflight", { ...job, phase: "sending" });
+  await engine.pauseDiary("one", "persona:another", "保留其他范围的暂停原因");
+  await engine.pauseDiary("waiting", "session", "备份中已有的暂停原因");
+  const waiting = await engine.state("waiting");
+  await engine.reserveConsolidation("one", 300);
+  const ticket = await engine.reserveMemoryRequest("inflight", 2500);
+  await engine.reserveConsolidation("unrelated", 100);
+  const unrelated = await engine.state("unrelated");
+  const backup = await (await f.post("/api/memory/backup", {})).json();
+
+  await engine.saveDiaryJob("one");
+  await engine.saveDiaryJob("inflight");
+  await engine.reserveConsolidation("one", 5000);
+  await engine.reserveConsolidation("waiting", 800);
+  await engine.settleMemoryRequest("inflight", ticket, { prompt_tokens: 100, completion_tokens: 20 });
+  await engine.reserveConsolidation("unrelated", 400);
+  const restore = await f.post("/api/memory/restore", { id: backup.id });
+  assert.equal(restore.status, 200, await restore.clone().text());
+  assert.deepEqual(await engine.recoverSummaries(), [], "startup cannot reissue a restored diary request");
+  const restored = await engine.state("one");
+  assert.match(restored.diary_failures.session.reason, /备份.*暂停/);
+  assert.equal(restored.diary_failures["persona:another"].reason, "保留其他范围的暂停原因");
+  assert.deepEqual(restored.daily, { day, reserved: 5300 });
+  assert.deepEqual(restored.diaries, [f.entry]);
+  assert.deepEqual(await f.app.memory.readSession("one"), f.rows);
+  const paused = await engine.state("waiting");
+  assert.deepEqual(paused.diary_failures, waiting.diary_failures);
+  assert.deepEqual(paused.daily, { day, reserved: 800 });
+  const inflight = await engine.state("inflight");
+  assert.match(inflight.diary_failures.session.reason, /备份.*暂停/);
+  assert.deepEqual(inflight.daily, { day, reserved: 2500 }, "keep a higher reservation already in the backup");
+  assert.deepEqual(await engine.state("unrelated"), unrelated);
+  f.app.sessions.diaries.start("one", undefined, true);
+  await f.app.sessions.diaries.wait("one");
+  assert.equal(f.requests.length, 0);
+});
+
+test("an older diary snapshot keeps today's charge and an existing live pause until explicit recovery", async t => {
+  const f = await fixture(t), engine = f.app.memoryEngine;
+  const job = { scope: "session", persona: "synthetic", connection: "a".repeat(64),
+    tail: f.rows.at(-1).id, phase: "budget", waitDay: "2000-01-01" };
+  await engine.saveDiaryJob("one", job);
+  const backup = await (await f.post("/api/memory/backup", {})).json();
+  await rewriteBackupState(f, backup.id, state => { state.daily = { day: job.waitDay, reserved: 9000 }; });
+  await engine.saveDiaryJob("one");
+  await engine.reserveConsolidation("one", 700);
+  const failure = await engine.pauseDiary("one", "session", "上次请求结果未确认");
+  const restore = await f.post("/api/memory/restore", { id: backup.id });
+  assert.equal(restore.status, 200, await restore.clone().text());
+  const restored = await engine.state("one");
+  assert.deepEqual(restored.diary_job, job);
+  assert.deepEqual(restored.diary_failures.session, failure);
+  assert.deepEqual(restored.daily, { day: new Date().toISOString().slice(0, 10), reserved: 700 });
+  assert.deepEqual(await engine.recoverSummaries(), []);
+  assert.equal((await f.post("/api/memory/diary/retry", { id: "one" })).status, 200);
+  assert.deepEqual(await engine.recoverSummaries(), ["one"]);
   assert.equal(f.requests.length, 0);
 });
