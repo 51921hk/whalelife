@@ -17,6 +17,49 @@ const options = { provider, scope: "session", timezone: "Asia/Shanghai", reasoni
   cost: (rows: any[]) => estimateTokens(JSON.stringify(rows)) };
 const input = (rows: any[]) => diaryRequestPlan({ ...options, rows, outputTokens: 0 }).reserved;
 
+test("diary inputs expose one local message date across midnight, preserving the four regression anchors", () => {
+  const dates = [
+    ["2026-10-01T05:48:55.985Z", "2026-10-01 13:48"],
+    ["2026-10-13T17:18:59.240Z", "2026-10-14 01:18"],
+    ["2026-10-17T20:10:50.994Z", "2026-10-18 04:10"],
+    ["2026-10-25T20:05:38.517Z", "2026-10-26 04:05"],
+    ["2026-12-31T15:59:59.999Z", "2026-12-31 23:59"],
+    ["2026-12-31T16:00:00.000Z", "2027-01-01 00:00"],
+  ];
+  const rows = dates.map(([ts], i) => ({ ...message(i, 4), ts, text: "明天见，12 月 24 日改到南门。" }));
+  const original = structuredClone(rows);
+  const { messages } = diaryRequestPlan({ ...options, rows, outputTokens: 1024 });
+  const payload = JSON.parse(messages[1].content);
+  assert.equal(payload.written_at, undefined);
+  assert.equal(payload.records.length, rows.length);
+  for (const [i, record] of payload.records.entries()) {
+    assert.equal(record.message_time, dates[i][1] + " UTC+8（原时区未记录）");
+    assert.equal(record.text, original[i].text);
+    assert.equal(record.ts, undefined);
+    assert.equal(record.occurred_at, undefined);
+    assert.ok(!messages[1].content.includes(original[i].ts));
+  }
+  assert.deepEqual(rows, original);
+});
+
+test("diary rendering uses the row's original zone and the offset at each instant, even across DST", () => {
+  const rows = [
+    { ...message(0, 4), timezone: "America/New_York", ts: "2026-03-09T04:05:00Z", occurred_at: "2026-03-08T04:55:00Z" },
+    { ...message(1, 4), timezone: "Asia/Kathmandu", ts: "2026-01-01T23:30:00+08:00" },
+    { ...message(2, 4), timezone: "Unknown/Invalid", occurred_at: "2026-11-01T00:00:00Z" },
+    { ...message(3, 4), ts: "2026-10-25T23:00:00", occurred_at: "invalid" },
+  ];
+  const { messages } = diaryRequestPlan({ ...options, rows, outputTokens: 1024 });
+  const { records } = JSON.parse(messages[1].content);
+  assert.equal(records[0].message_time, "2026-03-09 00:05 UTC-4");
+  assert.equal(records[0].occurred_at, "2026-03-07 23:55 UTC-5");
+  assert.equal(records[1].message_time, "2026-01-01 21:15 UTC+5:45");
+  assert.match(records[2].message_time, /原时区无效/);
+  assert.match(records[2].occurred_at, /原时区无效/);
+  assert.match(records[3].message_time, /时间未记录或无效/);
+  assert.match(records[3].occurred_at, /时间未记录或无效/);
+});
+
 for (const model of ["deepseek-flash", "deepseek-v4-pro"]) {
   test(model + " plans the shortest complete prefix to go from 80% to 50% in a 1M window", () => {
     const rows = Array.from({ length: 140 }, (_, i) => message(i, 4000));

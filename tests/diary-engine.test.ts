@@ -202,8 +202,7 @@ test("restarting preserves Markdown only across manual projections and clears it
 
 test("diary preflight exactly matches generation messages and reservation without mutating state or sources", async t => {
   const f = await fixture(t), rows = structuredClone(f.rows), state = await f.engine.state("one");
-  const input = { rows: f.rows, scope: "session", timezone: "Asia/Shanghai", outputTokens: 8192,
-    writtenAt: "2026-11-08T12:34:56.000Z" };
+  const input = { rows: f.rows, scope: "session", timezone: "Asia/Shanghai", outputTokens: 8192 };
   const planned = diaryRequestPlan(input);
   assert.deepEqual(diaryRequestPlan(input), planned);
   assert.deepEqual(f.rows, rows); assert.deepEqual(await f.engine.state("one"), state);
@@ -213,9 +212,9 @@ test("diary preflight exactly matches generation messages and reservation withou
   f.engine.reserveMemoryRequest = async (id, amount) => { reserved = amount; return reserve(id, amount); };
   assert.equal((await writeDiary({ ...f.options, timezone: "Asia/Shanghai" })).status, "written");
   const actualMessages = f.requests[0].messages;
-  const expected = diaryRequestPlan({ ...input, writtenAt: JSON.parse(actualMessages[1].content).written_at });
-  assert.deepEqual(actualMessages, expected.messages);
-  assert.equal(reserved, expected.reserved); assert.equal(reserved, planned.reserved);
+  assert.deepEqual(actualMessages, planned.messages);
+  assert.equal(reserved, planned.reserved);
+  assert.equal(JSON.parse(actualMessages[1].content).written_at, undefined);
 });
 
 test("diaries append original source ranges atomically, survive restart, and do not write cognitions", async t => {
@@ -236,8 +235,57 @@ test("diaries append original source ranges atomically, survive restart, and do 
   assert.match(f.requests[0].messages[0].content, /第一人称/);
   assert.match(f.requests[0].messages[0].content, /我的推测/);
   assert.match(f.requests[0].messages[0].content, /日记写作日期当作事件日期/);
-  assert.equal(JSON.parse(f.requests[0].messages[1].content).records[0].occurred_at, "2019-12-31T08:00:00.000Z");
+  const record = JSON.parse(f.requests[0].messages[1].content).records[0];
+  assert.equal(record.message_time, "2020-01-01 16:00 UTC+8");
+  assert.equal(record.occurred_at, "2019-12-31 16:00 UTC+8");
+  assert.equal(record.ts, undefined);
+  assert.equal(f.rows[0].occurred_at, "2019-12-31T08:00:00.000Z");
   assert.match(first.entry.created_at, /^2026-/); assert.match(first.entry.time_range.start!, /^2020-/);
+});
+
+test("diary paragraph dates come from the cited local message, not the event, creation date or batch position", async t => {
+  const f = await fixture(t, 0);
+  for (const [index, ts] of ["2026-10-01T05:48:55Z", "2026-10-13T17:18:59Z", "2026-10-17T20:10:50Z",
+    "2026-10-25T20:05:38Z", "2026-10-26T02:00:00Z", undefined].entries()) {
+    await f.memory.appendEvent({ session: "one", type: "message", role: index % 2 ? "assistant" : "user",
+      text: "只保留有依据的时间。".repeat(45), ts,
+      ...(index === 1 ? { occurred_at: "2026-10-04T11:00:00Z" } : {}),
+      ...(index === 4 ? { timezone: "America/New_York" } : {}) });
+  }
+  const rows = await f.memory.readSession("one");
+  const original = structuredClone(rows);
+  const texts = ["用户介绍了姐姐", "约定日期为十二月二十四日", "礼物暂放在西屋", "用户定了刊名", "按原时区", "时间缺失"];
+  f.services.llm.chat = async (request: any) => {
+    const data = JSON.parse(request.messages[1].content);
+    assert.deepEqual(data.records.map((r: any) => r.ref), [0, 1, 2, 3, 4, 5]);
+    return { text: JSON.stringify({ diary: texts.map((text, ref) => ({ ref, text })).reverse() }), toolCalls: [],
+      finish_reason: "stop", usage: { prompt_tokens: 780, completion_tokens: 150 } };
+  };
+  const result = await writeDiary({ ...f.options, rows, timezone: "Asia/Shanghai" });
+  assert.equal(result.status, "written");
+  assert.equal(result.entry!.text, ["2026-10-01", "2026-10-14", "2026-10-18", "2026-10-26", "2026-10-25", ""]
+    .map((d, i) => (d ? "【记录于 " + d + "】" : "【记录时间不详】") + texts[i]).join("\n\n"));
+  assert.deepEqual(await f.memory.readSession("one"), original);
+  assert.deepEqual(result.entry!.time_range, collectTimes(undefined, original).time_range);
+  assert.equal((await diaryContext(f.engine, "one", "session", rows)).entries[0].text, result.entry!.text);
+});
+
+for (const ref of [-1, 1.2, 2, "1", null]) test("invalid diary paragraph reference preserves coverage and never retries: " + ref, async t => {
+  const f = await fixture(t, 2);
+  let calls = 0;
+  f.services.llm.chat = async () => {
+    calls++;
+    return { text: JSON.stringify({ diary: [{ ref: 0, text: "已知日期" }, { ref, text: "错误来源" }] }),
+      toolCalls: [], finish_reason: "stop", usage: { prompt_tokens: 700, completion_tokens: 20 } };
+  };
+  const result = await writeDiary({ ...f.options, retryOnLength: true });
+  assert.equal(result.status, "failed");
+  assert.match(result.reason!, /原文编号/);
+  assert.equal(calls, 1);
+  const context = await diaryContext(f.engine, "one", "session", f.rows);
+  assert.equal(context.entries.length, 0);
+  assert.deepEqual(context.remaining, f.rows);
+  assert.equal((await f.engine.state("one")).daily.reserved, 720);
 });
 
 test("a single diary accepts more than twenty whole messages and more than two hundred characters", async t => {
