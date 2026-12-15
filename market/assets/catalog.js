@@ -912,16 +912,26 @@ window.WHALELIFE_CATALOG = {
     {
       "id": "ear",
       "name": "耳朵",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "author": "SSSSmallSlimeSmile",
-      "description": "通过麦克风按键听写并投递到选定会话。需准备 Python、SenseVoiceSmall 模型和麦克风；语音回读可选。",
+      "description": "通过麦克风按键听写并投递到选定会话。需要 Python 和麦克风，可使用本地引擎或宿主配置的语音转文字服务，语音回读可选。",
       "repository": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ear",
-      "installation": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ear/blob/aeb642d4a1e4bc4107c12f783dc2a29010921ab7/README.md",
+      "installation": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ear/blob/03264eeeca1cc496e13517c0da631d8037b4df15/README.md",
       "feedback": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ear/issues",
       "dependencies": [],
       "collected": "2026-12-09",
       "stars": 0,
       "verifiedReleases": [
+        {
+          "version": "0.1.16",
+          "hostRange": "0.1.6",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-plugin-ear/releases/download/v0.1.16/ear-0.1.16.wlpkg.gz",
+          "sizeBytes": 84081,
+          "sha256": "616f5a5738324f33c01cfe63e0a28189c55ed1a745631612aa46197b3f26a770",
+          "dependencies": {}
+        },
         {
           "version": "0.1.15",
           "hostRange": "0.1.6",
@@ -1262,6 +1272,60 @@ window.WHALELIFE_CATALOG = {
           "dependencies": {}
         }
       ]
+    },
+    {
+      "id": "games/duo-rpg",
+      "name": "双人跑团",
+      "version": "0.2.5",
+      "author": "SSSSmallSlimeSmile",
+      "description": "在游戏平台与当前人格合作跑团，轮流行动，由裁判模型推进剧情。内置「柳谷」和「轨道站·第七码头」，支持导入和分享世界包。",
+      "repository": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg",
+      "installation": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg/blob/1d5652373a4206583c474fd54dda67f0f0600a34/README.md#安装",
+      "feedback": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg/issues",
+      "dependencies": [
+        "games"
+      ],
+      "collected": "2026-12-15",
+      "stars": 0,
+      "verifiedReleases": [
+        {
+          "version": "0.2.5",
+          "hostRange": "0.1.16",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg/releases/download/v0.2.5/duo-rpg-0.2.5.wlpkg.gz",
+          "sizeBytes": 289308,
+          "sha256": "d4c167c4c7b335495a588ba2044897912f3ab4c46df406ffb66bad7473176d7e",
+          "dependencies": {
+            "games": "0.1.15"
+          }
+        },
+        {
+          "version": "0.2.5",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "x64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg/releases/download/v0.2.5/duo-rpg-0.2.5.wlpkg.gz",
+          "sizeBytes": 289308,
+          "sha256": "d4c167c4c7b335495a588ba2044897912f3ab4c46df406ffb66bad7473176d7e",
+          "dependencies": {
+            "games": "0.1.15"
+          }
+        },
+        {
+          "version": "0.2.5",
+          "hostRange": "0.1.19",
+          "platform": "linux",
+          "arch": "arm64",
+          "assetUrl": "https://github.com/SSSSmallSlimeSmile/whalelife-game-duo-rpg/releases/download/v0.2.5/duo-rpg-0.2.5.wlpkg.gz",
+          "sizeBytes": 289308,
+          "sha256": "d4c167c4c7b335495a588ba2044897912f3ab4c46df406ffb66bad7473176d7e",
+          "dependencies": {
+            "games": "0.1.15"
+          }
+        }
+      ],
+      "icon": "assets/community-icons/1aa793cdc4caf480febbbf7b49d8aeaaf8aaf0676d5a22face4e9b0e9900ee63.png"
     }
   ]
 };
