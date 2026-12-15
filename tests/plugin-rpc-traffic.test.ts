@@ -3,8 +3,10 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { test, type TestContext } from "node:test";
 import { setImmediate as tick } from "node:timers/promises";
+import { promisify } from "node:util";
 import { MessageChannel } from "node:worker_threads";
 import { PluginRPC } from "../core/plugin-rpc.ts";
 
@@ -69,6 +71,243 @@ test("a service may finish initialization by resolving its ready field to itself
   assert.ok(packets.length < 10);
   assert.equal((host as any).pending.size, 0);
   assert.equal((plugin as any).promises.size, 0);
+});
+
+test("an ordinary RPC result can resolve to its former wrapper after removing the pending field", async t => {
+  const { host, plugin } = pair(t);
+  plugin.bind("service", {
+    create() {
+      const item: any = { state: "starting" };
+      item.ready = tick().then(() => { delete item.ready; item.state = "done"; return item; });
+      return item;
+    },
+  });
+  const item = await host.call("service", "create");
+  assert.deepEqual(await item.ready, { state: "done" });
+  const cycle: any = {};
+  cycle.self = cycle;
+  assert.throws(() => plugin.encode(cycle), /cycle/);
+});
+
+test("a replaced row returns its final contents to old waiters without overwriting its replacement", async t => {
+  const { host, plugin } = pair(t);
+  for (const ok of [true, false]) {
+    let finish!: (value: any) => void;
+    const ready = new Promise((resolve, reject) => { finish = ok ? resolve : reject; });
+    const row: any = { state: "old", ready };
+    const service = { row };
+    plugin.publish(service);
+    const remote = host.decode(plugin.encode(service));
+    plugin.flush();
+    await tick();
+    const held = remote.row, waiting = held.ready;
+    service.row = { state: "new" };
+    plugin.flush();
+    await tick();
+    delete row.ready;
+    row.state = "done";
+    finish(row);
+    const value = await waiting.then((result: any) => { assert.ok(ok); return result; },
+      (error: any) => { assert.ok(!ok); return error; });
+    assert.equal(value, held);
+    assert.deepEqual(value, { state: "done" });
+    assert.deepEqual(remote.row, { state: "new" });
+  }
+});
+
+test("an already settled field can be nested twice in another async response", async t => {
+  const { host, plugin } = pair(t);
+  const item: any = { data: "value" };
+  item.ready = Promise.resolve(item);
+  plugin.bind("provider", {
+    first() { return item; },
+    async again() { return { first: item.ready, second: item.ready }; },
+    async nested(first: boolean) { return first ? { item, ref: item.ready } : { ref: item.ready, item }; },
+  });
+  const first = await host.call("provider", "first");
+  const value = await first.ready;
+  assert.equal(await value.ready, value);
+  await tick();
+  const next = await host.call("provider", "again");
+  assert.equal(next.first, next.second);
+  const returned = await next.first;
+  assert.equal(returned.data, "value");
+  assert.equal(returned.ready, next.first);
+  for (const order of [true, false]) {
+    const nested = await host.call("provider", "nested", [order]);
+    assert.equal(nested.item.ready, nested.ref);
+    assert.equal((await nested.ref).data, "value");
+    await tick();
+  }
+});
+
+test("concurrent publications of a pending field share settlement but a later publication gets a fresh reply", async t => {
+  const { host, plugin, packets } = pair(t);
+  let finish!: (value: string) => void;
+  const cached = new Promise<string>(resolve => { finish = resolve; });
+  const copies = Array.from({ length: 64 }, () => host.decode(plugin.encode({ ready: cached })).ready);
+  assert.ok(copies.every(field => field === copies[0]));
+  finish("delivered");
+  assert.deepEqual(await Promise.all(copies), Array(64).fill("delivered"));
+  await tick();
+  assert.equal(packets.filter(packet => packet.type === "settled").length, 1);
+  assert.equal(await host.decode(plugin.encode(cached)), "delivered");
+  await tick();
+  assert.equal(packets.filter(packet => packet.type === "settled").length, 2);
+  assert.equal((plugin as any).subscriptions.size, 0);
+});
+
+test("a refresh that discovers the next async class field publishes its final state before settlement", async t => {
+  const { host, plugin } = pair(t);
+  class Service {
+    state = "idle";
+    first?: Promise<string>;
+    next?: Promise<string>;
+    get label() { return this.state; }
+    restart() {
+      this.first = tick().then(() => {
+        delete this.first;
+        this.state = "loading";
+        this.next = tick().then(() => { delete this.next; this.state = "ready"; return "second"; });
+        return "first";
+      });
+    }
+  }
+  const service = new Service();
+  plugin.publish(service);
+  const remote = host.decode(plugin.encode(service));
+  plugin.flush();
+  await tick();
+  await remote.restart();
+  assert.equal(await remote.first, "first");
+  assert.equal(remote.state, "loading");
+  assert.equal(await remote.next, "second");
+  assert.equal(remote.state, "ready");
+  assert.equal(remote.label, "ready");
+  assert.ok(!("next" in remote));
+});
+
+test("a late getter result cannot revert the current state or replace a newer pending field", async t => {
+  const { host, plugin } = pair(t);
+  let complete!: (value: unknown) => void, finish!: (value: unknown) => void;
+  let gate = new Promise(resolve => { complete = resolve; });
+  class Service {
+    state = "initial";
+    get view() { return { state: this.state, ready: gate }; }
+  }
+  const service = new Service();
+  plugin.publish(service);
+  const remote = host.decode(plugin.encode(service));
+  const first = remote.view.ready;
+  service.state = "second";
+  gate = new Promise(resolve => { finish = resolve; });
+  plugin.flush();
+  await tick();
+  const second = remote.view.ready;
+  assert.notEqual(first, second);
+  complete(service);
+  assert.equal(await first, remote);
+  assert.equal(remote.view.state, "second");
+  assert.equal(remote.view.ready, second);
+  service.state = "finished";
+  finish(service);
+  assert.equal(await second, remote);
+  assert.equal(remote.view.state, "finished");
+});
+
+test("shared, computed and mutually referring ready fields stop sending after settlement", async t => {
+  const { host, plugin, packets } = pair(t);
+  class Computed { get ready(): Promise<this> { return Promise.resolve(this); } }
+  const computed = new Computed();
+  const left: any = {}, right: any = {};
+  left.a = Promise.resolve(left);
+  left.b = Promise.resolve(left);
+  left.other = Promise.resolve(right);
+  right.other = Promise.resolve(left);
+  for (const service of [left, right, computed]) plugin.publish(service);
+  const a = host.decode(plugin.encode(left)), b = host.decode(plugin.encode(right));
+  const c = host.decode(plugin.encode(computed));
+  plugin.flush();
+  assert.equal(await a.a, a);
+  assert.equal(await a.b, a);
+  assert.equal(await a.other, b);
+  assert.equal(await b.other, a);
+  assert.equal(await c.ready, c);
+  await tick();
+  const count = packets.length;
+  await tick();
+  assert.ok(count < 200, `unexpected traffic: ${count} packets`);
+  assert.equal(packets.length, count);
+  assert.equal((host as any).pending.size, 0);
+  assert.equal((plugin as any).promises.size, 0);
+});
+
+test("a getter's recursive promise does not replace other results under the same getter", async t => {
+  const { host, plugin, packets } = pair(t);
+  class Service {
+    get slot() {
+      const owner = this, self = Promise.resolve(owner);
+      return { a: [self, self], b: [Promise.resolve("other")], error: Promise.reject(Error("expected")),
+        "child.ready": Promise.resolve("literal"), child: { get ready() { return Promise.resolve(owner); } } };
+    }
+  }
+  const service = new Service();
+  plugin.publish(service);
+  const remote = host.decode(plugin.encode(service));
+  await tick();
+  const slot = remote.slot;
+  assert.equal(slot.a[0], slot.a[1]);
+  assert.equal(await slot.a[0], remote);
+  assert.equal(await slot.b[0], "other");
+  assert.equal(await slot.child.ready, remote);
+  assert.equal(await slot["child.ready"], "literal");
+  await assert.rejects(slot.error, /expected/);
+  const count = packets.length;
+  assert.ok(count < 120, `recursive getter traffic: ${count} packets`);
+  await tick();
+  assert.equal(packets.length, count);
+  assert.equal((host as any).pending.size, 0);
+});
+
+test("unsettled promises do not retain RPC envelopes and a collected row can be returned in full", async () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import { PluginRPC } from ${JSON.stringify(new URL("../core/plugin-rpc.ts", import.meta.url).href)};
+    const options = { timeout: 8000, onFault: assert.fail };
+    const host = new PluginRPC({ ...options, side: "host", transport: { send: p => queueMicrotask(() => plugin.receive(p)) } });
+    const plugin = new PluginRPC({ ...options, side: "plugin", transport: { send: p => queueMicrotask(() => host.receive(p)) } });
+    const tick = () => new Promise(setImmediate);
+    const collect = async () => { for (let i = 0; i < 10; i++) { await tick(); global.gc(); } };
+    const pending = Promise.withResolvers(), refs = [];
+    plugin.bind("service", { create() {
+      const value = { data: new Uint8Array(8192), pending: pending.promise };
+      refs.push(new WeakRef(value));
+      return value;
+    } });
+    for (let i = 0; i < 32; i++) await host.call("service", "create");
+    const deferred = Promise.withResolvers(), row = { ready: deferred.promise, state: "old" }, service = { row };
+    plugin.publish(service);
+    const remote = host.decode(plugin.encode(service));
+    plugin.flush();
+    await tick();
+    const old = new WeakRef(remote.row), wait = remote.row.ready;
+    service.row = { state: "new" };
+    plugin.flush();
+    await collect();
+    assert.equal(old.deref(), undefined);
+    delete row.ready; row.state = "finished"; deferred.resolve(row);
+    const result = await wait;
+    const live = () => refs.filter(ref => ref.deref()).length;
+    const before = live();
+    host.close(); plugin.close();
+    await collect();
+    const after = live();
+    pending.resolve();
+    assert.deepEqual({ before, after }, { before: 0, after: 0 });
+    assert.deepEqual(result, { state: "finished" });
+  `;
+  await promisify(execFile)(process.execPath, ["--expose-gc", "--input-type=module", "-e", script],
+    { timeout: 15000, windowsHide: true });
 });
 
 test("replacing a ready field sends the final state before its new promise settles", async t => {
