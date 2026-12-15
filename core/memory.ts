@@ -743,11 +743,18 @@ export class Memory {
         if (e.code !== "ENOENT") throw e;
       }
       if (raw && !raw.endsWith("\n")) {
+        const tailStart = raw.lastIndexOf("\n") + 1;
+        let complete = true;
         try {
-          JSON.parse(raw.slice(raw.lastIndexOf("\n") + 1));
-          await appendFile(file, "\n");
-        } catch {
-          await atomic(file, raw.slice(0, raw.lastIndexOf("\n") + 1));
+          JSON.parse(raw.slice(tailStart));
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          complete = false;
+        }
+        // A failed separator write must leave the complete record intact.
+        if (complete) await appendFile(file, "\n");
+        else {
+          await atomic(file, raw.slice(0, tailStart));
           this.logger.warn("修复 JSONL 尾部", { file });
         }
       }

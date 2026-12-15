@@ -835,16 +835,39 @@ export async function startWeb(config: any, services: any, runtime: any) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
     };
     if (req.url === "/ws/logs") {
-      for (const line of logger.lines) send({ type: "log", line });
+      let detached = false;
+      const detach = () => {
+        detached = true;
+        logger.off("line", listener);
+      };
+      const fail = () => {
+        if (detached) return;
+        // Unsubscribe before reporting the error to this very log stream.
+        detach();
+        ws.terminate();
+        logger.warn("日志 WebSocket 异常，已断开该连接");
+      };
+      const sent = (error?: Error) => { if (error && ws.readyState === WebSocket.OPEN) fail(); };
+      const sendLine = (line: string) => {
+        if (detached || ws.readyState !== WebSocket.OPEN) return;
+        try { ws.send(JSON.stringify({ type: "log", line }), sent); }
+        catch { fail(); }
+      };
       const listener = (line: string) => {
         if (ws.bufferedAmount > 1024 * 1024) {
+          detach();
           ws.close();
           return;
         }
-        send({ type: "log", line });
+        sendLine(line);
       };
+      ws.on("error", fail);
+      ws.once("close", detach);
+      for (const line of logger.lines) {
+        sendLine(line);
+        if (detached) return;
+      }
       logger.on("line", listener);
-      ws.on("close", () => logger.off("line", listener));
       return;
     }
     let busy = false;
