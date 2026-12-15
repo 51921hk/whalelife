@@ -10,7 +10,6 @@ import {
   rename,
   readdir,
   open,
-  stat,
   lstat,
   unlink,
 } from "node:fs/promises";
@@ -54,6 +53,8 @@ export function indexSessionMeta(index: SessionIndex, id: string) {
     throw Error("会话索引记录损坏，请从备份恢复");
   return value;
 }
+// Only the live usage scan excludes files staged by atomic() before the rename.
+const atomicTempName = /\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
 export async function atomic(file: string, data: string) {
   const temp = file + "." + randomUUID() + ".tmp", started = performance.now();
   const retryDelays = [20, 40, 80, 160, 320, 640, 1000];
@@ -123,16 +124,17 @@ async function exists(file: string) {
     throw error;
   }
 }
+async function checkedTreeEntry(path: string) {
+  const info = await lstat(path);
+  if (info.isSymbolicLink() || (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)))
+    throw Error("记忆中不允许链接或特殊文件");
+  return info;
+}
 async function regularTree(folder: string): Promise<string[]> {
   const result: string[] = [];
   for (const entry of await readdir(folder, { withFileTypes: true })) {
-    const path = join(folder, entry.name),
-      info = await lstat(path);
-    if (
-      info.isSymbolicLink() ||
-      (!info.isDirectory() && (!info.isFile() || info.nlink !== 1))
-    )
-      throw Error("记忆中不允许链接或特殊文件");
+    const path = join(folder, entry.name);
+    const info = await checkedTreeEntry(path);
     if (info.isDirectory()) result.push(...(await regularTree(path)));
     else result.push(path);
   }
@@ -811,18 +813,29 @@ export class Memory {
     }
   }
   async status() {
-    const files = await regularTree(join(this.root, "sessions"));
-    const stats = await Promise.all(files.map((f) => stat(f)));
-    return {
-      files: new Set(
-        files.map((file) =>
-          relative(join(this.root, "sessions"), file)
-            .split(sep)[0]
-            .replace(/\.jsonl$/, ""),
-        ),
-      ).size,
-      bytes: stats.reduce((n, s) => n + s.size, 0),
-      updatedAt: new Date().toISOString(),
-    };
+    const root = join(this.root, "sessions");
+    const sessions = new Set<string>();
+    let bytes = 0;
+    async function scan(folder: string, session?: string): Promise<void> {
+      for (const name of await readdir(folder)) {
+        const path = join(folder, name);
+        const id = session ?? name.replace(/\.jsonl$/, "");
+        try {
+          const info = await checkedTreeEntry(path);
+          if (info.isDirectory()) await scan(path, id);
+          else if (!atomicTempName.test(name)) {
+            sessions.add(id);
+            bytes += info.size;
+          }
+        } catch (error) {
+          // Only live statistics tolerate a listed child vanishing during a
+          // rename or deletion. The sessions root and migration stay strict.
+          if (storageErrorCode(error) !== "ENOENT") throw error;
+        }
+      }
+    }
+    await checkedTreeEntry(root);
+    await scan(root);
+    return { files: sessions.size, bytes, updatedAt: new Date().toISOString() };
   }
 }
