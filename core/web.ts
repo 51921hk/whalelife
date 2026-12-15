@@ -24,7 +24,7 @@ import { officialUpdateEntries, readOfficialUpdateEntries } from "./official-upd
 import { HostUpdates } from "./host-updates.ts";
 import { CacheDiagnostics } from "./cache-diagnostics.ts";
 import { ConsoleAccess } from "./console-access.ts";
-import { configureNetworkProxy, networkFetch, summary as networkProxySummary, testProxyConnection } from "./network-proxy.ts";
+import { configureNetworkProxy, networkFetch, summary as networkProxySummary, testProxyConnection, validateNetworkProxy } from "./network-proxy.ts";
 
 const publishedCatalogURL = "https://raw.githubusercontent.com/iinukami/whalelife/main/market/catalog.json";
 
@@ -298,10 +298,14 @@ export async function startWeb(config: any, services: any, runtime: any) {
         const url = typeof input?.url === "string" ? input.url : "";
         const noProxy = typeof input?.no_proxy === "string" ? input.no_proxy : "";
         if (url.length > 512 || noProxy.length > 1024) return send(400, { error: "代理地址或 NO_PROXY 过长。" });
-        const saved = await services.modelConfig.setNetworkSettings(String(input?.revision ?? ""), {
-          enabled: input?.enabled === true, url, no_proxy: noProxy,
-        });
-        // 保存后立即生效：重建分发器并回报实际生效的来源。
+        const candidate = { enabled: input?.enabled === true, url, no_proxy: noProxy };
+        // 先试建代理再保存：创建失败时既不写配置，也不动原来的连接。
+        try { validateNetworkProxy(candidate, process.env); }
+        catch (error: any) {
+          return send(400, { error: "代理地址无效，无法创建代理连接：" + String(error?.message ?? error).slice(0, 120) });
+        }
+        const saved = await services.modelConfig.setNetworkSettings(String(input?.revision ?? ""), candidate);
+        // 保存成功后立即生效：重建分发器并回报实际生效的来源。
         const effective = configureNetworkProxy({ enabled: saved.settings.enabled, url: saved.settings.url, no_proxy: saved.settings.no_proxy }, process.env);
         return send(200, { ...saved, effective });
       }

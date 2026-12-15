@@ -3,8 +3,12 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
-import { bypassProxy, configureNetworkProxy, dispatcherFor, networkFetch, normalizeProxyURL, parseNoProxy, summary, testProxyConnection } from "../core/network-proxy.ts";
+import { boot } from "../core/index.ts";
+import { bypassProxy, configureNetworkProxy, dispatcherFor, networkFetch, normalizeProxyURL, parseNoProxy, redactProxyURL, summary, testProxyConnection, validateNetworkProxy } from "../core/network-proxy.ts";
+import { temporaryDirectory } from "./temporary-directory.ts";
 
 test("proxy addresses normalise to http proxies and reject unsupported forms", () => {
   assert.equal(normalizeProxyURL("192.168.2.12:7890"), "http://192.168.2.12:7890");
@@ -89,3 +93,73 @@ test("networkFetch stays a plain request when no proxy is configured", async () 
     configureNetworkProxy(undefined, {});
   }
 });
+
+test("credentialed proxy addresses are shown without their username or password", async () => {
+  try {
+    assert.equal(redactProxyURL("http://127.0.0.1:7890"), "http://127.0.0.1:7890");
+    assert.equal(redactProxyURL("http://fake-user:pw123@10.0.0.1:8080"), "http://***@10.0.0.1:8080");
+    const active = configureNetworkProxy({ enabled: true, url: "http://fake-user:pw123@10.0.0.1:8080" }, {});
+    assert.equal(active.enabled, true);
+    assert.equal(active.url, "http://***@10.0.0.1:8080");
+    assert.doesNotMatch(JSON.stringify(active), /fake-user|fake-pass/);
+    assert.doesNotMatch(JSON.stringify(summary()), /fake-user|fake-pass/);
+    const fromEnv = configureNetworkProxy({ enabled: false }, { HTTPS_PROXY: "http://fake-user:pw123@10.0.0.1:8080" });
+    assert.equal(fromEnv.enabled, true);
+    assert.doesNotMatch(JSON.stringify(fromEnv), /fake-user|fake-pass/);
+    // 连接测试的返回值也不回显凭据。
+    const tested = await testProxyConnection("https://github.com", 50);
+    assert.doesNotMatch(JSON.stringify(tested), /fake-user|fake-pass/);
+  } finally {
+    configureNetworkProxy(undefined, {});
+  }
+});
+
+test("a proxy address that cannot build a ProxyAgent leaves the previous connection intact", () => {
+  try {
+    const active = configureNetworkProxy({ enabled: true, url: "http://10.0.0.1:8080" }, {});
+    assert.equal(active.enabled, true);
+    assert.throws(() => configureNetworkProxy({ enabled: true, url: "http://fake-user:pw%zz@10.0.0.1:8080" }, {}));
+    // 旧设置与旧分发器仍在，原连接还能继续用。
+    assert.deepEqual(summary(), active);
+    assert.notEqual(dispatcherFor("https://github.com"), undefined);
+  } finally {
+    configureNetworkProxy(undefined, {});
+  }
+});
+
+test("validateNetworkProxy 只试建，不切换当前代理", () => {
+  try {
+    configureNetworkProxy({ enabled: true, url: "http://10.0.0.1:8080" }, {});
+    assert.throws(() => validateNetworkProxy({ enabled: true, url: "http://fake-user:pw%zz@10.0.0.1:8080" }, {}));
+    assert.equal(summary().url, "http://10.0.0.1:8080");
+    validateNetworkProxy({ enabled: true, url: "http://10.0.0.2:8080" }, {});
+    assert.equal(summary().url, "http://10.0.0.1:8080");
+  } finally {
+    configureNetworkProxy(undefined, {});
+  }
+});
+
+test("启动时遇到无法创建的代理配置仍能启动并按直连运行", async (t) => {
+  const root = await temporaryDirectory("whale-network-boot-");
+  await mkdir(join(root, "config"), { recursive: true });
+  await writeFile(join(root, "config/config.json"), JSON.stringify({
+    web: { host: "127.0.0.1", port: 0, password: "test" }, log: { level: "error" },
+    providers: [{ id: "relay", name: "Relay", protocol: "openai-compatible", enabled: true,
+      base_url: "http://127.0.0.1:9/v1", api_key: "", timeout_seconds: 5 }],
+    models: [{ id: "chat-one", model: "example-chat", provider: "relay", type: "chat", name: "One",
+      enabled: true, parameters: {}, context_window: 32000 }],
+    model_bindings: { chat: "chat-one" }, memory: { root: "memory" },
+    personas: { fish: { name: "Test persona", file: "memory/personas/fish.md", model: "chat-one", permission: "off" } },
+    channels: { web: { persona: "fish", permission: "off" } },
+    network: { enabled: true, url: "http://fake-user:pw%zz@127.0.0.1:9" },
+  }));
+  const app = await boot(root);
+  try {
+    assert.equal(summary().enabled, false);
+    assert.equal(dispatcherFor("https://github.com"), undefined);
+  } finally {
+    await app.close();
+    configureNetworkProxy(undefined, {});
+  }
+});
+

@@ -18,6 +18,18 @@ const maxURLLength = 512;
 const scheme = /^[a-z][a-z0-9+.-]*:\/\//i;
 const isLoopback = (host: string) => host === "localhost" || host === "::1" || (isIP(host) === 4 && host.startsWith("127."));
 
+/** 展示用：带认证信息的代理地址隐去用户名与密码，避免写进日志或接口返回。 */
+export function redactProxyURL(value: string): string {
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    if (!parsed.username && !parsed.password) return value;
+    return parsed.protocol + "//***@" + parsed.host;
+  } catch {
+    return "";
+  }
+}
+
 /** 规范化代理地址：允许省略协议；只接受 undici 能隧道的 HTTP 代理。 */
 export function normalizeProxyURL(value: unknown): string {
   if (typeof value !== "string") return "";
@@ -62,25 +74,36 @@ export function bypassProxy(hostname: string, port: string, rules: readonly stri
 const envURL = (env: NodeJS.ProcessEnv) => normalizeProxyURL(env.HTTPS_PROXY ?? env.https_proxy ?? env.HTTP_PROXY ?? env.http_proxy);
 const envNoProxy = (env: NodeJS.ProcessEnv) => env.NO_PROXY ?? env.no_proxy;
 
-/** 应用代理设置并重建分发器；返回实际生效的配置，供启动日志与界面显示。 */
-export function configureNetworkProxy(settings: NetworkProxySettings | undefined, env: NodeJS.ProcessEnv = process.env): ProxySummary {
+interface ProxyPlan { state?: { url: string; source: "settings" | "env"; noProxy: string[] }; agent?: ProxyAgent }
+
+/** 先造候选代理但不切换：创建失败会抛出，当前状态和连接不受影响。 */
+function planNetworkProxy(settings: NetworkProxySettings | undefined, env: NodeJS.ProcessEnv): ProxyPlan {
   const configured = settings?.enabled === true ? normalizeProxyURL(settings.url) : "";
   const source = configured ? "settings" : "env";
   const chosen = configured || envURL(env);
   const noProxy = parseNoProxy(configured ? settings?.no_proxy : envNoProxy(env));
-  agent?.destroy().catch(() => {});
-  agent = undefined;
-  state = undefined;
-  if (chosen) {
-    state = { url: chosen, source, noProxy };
-    agent = new ProxyAgent({ uri: chosen, proxyTunnel: true });
-  }
+  if (!chosen) return {};
+  return { state: { url: chosen, source, noProxy }, agent: new ProxyAgent({ uri: chosen, proxyTunnel: true }) };
+}
+
+/** 试建代理并立即释放；保存设置前调用，创建失败直接抛出。 */
+export function validateNetworkProxy(settings: NetworkProxySettings | undefined, env: NodeJS.ProcessEnv = process.env): void {
+  planNetworkProxy(settings, env).agent?.destroy().catch(() => {});
+}
+
+/** 应用代理设置并重建分发器；只有新代理创建成功才替换旧连接，失败时保留原设置。 */
+export function configureNetworkProxy(settings: NetworkProxySettings | undefined, env: NodeJS.ProcessEnv = process.env): ProxySummary {
+  const next = planNetworkProxy(settings, env);
+  const previous = agent;
+  agent = next.agent;
+  state = next.state;
+  previous?.destroy().catch(() => {});
   return summary();
 }
 
 export function summary(): ProxySummary {
   return state
-    ? { enabled: true, source: state.source, url: state.url, noProxy: [...state.noProxy] }
+    ? { enabled: true, source: state.source, url: redactProxyURL(state.url), noProxy: [...state.noProxy] }
     : { enabled: false, source: null, url: "", noProxy: [] };
 }
 
@@ -103,7 +126,7 @@ export async function networkFetch(input: string | URL, init: RequestInit = {}) 
 export async function testProxyConnection(target = "https://github.com", timeoutMs = 15_000): Promise<NetworkProxyTest> {
   const started = performance.now();
   const mode = state ? "proxy" : "direct";
-  const proxy = state?.url ?? "";
+  const proxy = redactProxyURL(state?.url ?? "");
   const elapsed = () => Math.round(performance.now() - started);
   try {
     const response = await networkFetch(target, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });

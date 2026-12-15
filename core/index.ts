@@ -30,7 +30,7 @@ import type { HostUpdates } from "./host-updates.ts";
 import { migrateStockLauncher } from "./host-launcher-migration.ts";
 import { consoleBrowserUrl, openConsoleBrowser } from "./console-browser.ts";
 import { watchConsoleStartup } from "./console-startup.ts";
-import { configureNetworkProxy } from "./network-proxy.ts";
+import { configureNetworkProxy, summary as networkProxySummary } from "./network-proxy.ts";
 
 // Only a gated trial can persist the launcher, after all previously running plugins pass.
 class TrialRuntime extends Runtime {
@@ -77,7 +77,13 @@ async function initialize(
     providers: config.providers.map((p: any) => p.id),
   });
   // 出网代理默认关闭；开启后所有主干 fetch 统一走代理，关闭时保持直连。
-  const proxy = configureNetworkProxy(config.network, process.env);
+  // 配置里的代理地址建不出连接时，退回直连继续启动，不让坏配置卡死整个进程。
+  let proxy;
+  try { proxy = configureNetworkProxy(config.network, process.env); }
+  catch (error: any) {
+    logger.warn("出网代理配置无效，已按直连启动", { error: String(error?.message ?? error).slice(0, 200) });
+    proxy = networkProxySummary();
+  }
   logger.info("出网代理", proxy.enabled
     ? { enabled: true, source: proxy.source, url: proxy.url, no_proxy: proxy.noProxy }
     : { enabled: false });

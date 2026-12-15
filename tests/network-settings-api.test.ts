@@ -84,11 +84,31 @@ test("the console toggles the outbound proxy, tests the connection and relays th
     assert.equal(tested.value.mode, "proxy");
     assert.ok(tested.value.error);
 
+    // 密码含无效百分号编码：地址能解析但建不出 ProxyAgent，必须 400 且原设置不变。
+    const rejected = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:pw%zz@127.0.0.1:9", no_proxy: "" });
+    assert.equal(rejected.status, 400);
+    assert.doesNotMatch(JSON.stringify(rejected.value), /fake-user|pw%zz/);
+    const afterReject = await json("/api/network");
+    assert.equal(afterReject.value.revision, "rev-2");
+    assert.equal(afterReject.value.settings.url, "127.0.0.1:9");
+    assert.equal(afterReject.value.effective.url, "http://127.0.0.1:9");
+
+    // 带认证信息的地址可以保存，但生效摘要与测试结果都不回显凭据。
+    const credentialed = await json("/api/network", { revision: "rev-2", enabled: true, url: "http://fake-user:fake-pass@127.0.0.1:9", no_proxy: "" });
+    assert.equal(credentialed.status, 200);
+    assert.doesNotMatch(JSON.stringify(credentialed.value.effective), /fake-user|fake-pass/);
+    assert.equal(credentialed.value.effective.url, "http://***@127.0.0.1:9");
+    const testedCredentialed = await json("/api/network/test", {});
+    assert.doesNotMatch(JSON.stringify(testedCredentialed.value), /fake-user|fake-pass/);
+
     // 商店目录由服务端转发：把上游 fetch 换成固定响应，浏览器端只连本机。
     const original = globalThis.fetch;
     globalThis.fetch = (async () => new Response(JSON.stringify({ official: [], community: [] }),
       { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
     try {
+      // 没带登录 Cookie 时接口 401——所以前端必须用同源凭据请求（credentials: same-origin）。
+      const anonymous = await rawGet(port, "/api/market-catalog", "");
+      assert.equal(anonymous.status, 401);
       const catalog = await rawGet(port, "/api/market-catalog", cookie);
       assert.equal(catalog.status, 200);
       assert.deepEqual(JSON.parse(catalog.body), { official: [], community: [] });
