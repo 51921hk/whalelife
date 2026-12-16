@@ -6,6 +6,7 @@ import { api, escapeHTML as e, viewedSession, sessionName } from "./api.js";
 const number = (value) => Number(value).toLocaleString();
 const currencies = Intl.supportedValuesOf?.("currency");
 const diaryEnabled = (policy = {}) => policy.diary_enabled ?? policy.memory_mode === "diary";
+export const DEFAULT_DIARY_LIMIT = 500_000;
 const percentage = (value, limit) => limit > 0 && Number.isFinite(value) ? value.toFixed(2) + "%" : null;
 function requestMetrics(usage) {
   const cache = usage?.cache, cost = usage?.cost;
@@ -60,24 +61,28 @@ export function renderContextMeter(value, compact = false) {
   return `<div class="context-meter"><div class="row"><strong>${percent || (limit ? "暂无占用统计" : "上下文容量未知")} · ${source}</strong><div class="spacer"></div><span>${e(value.model?.name || "当前模型")} · ${limit ? number(limit) + " tokens" : "上限未提供"}</span></div>${percent ? `<progress max="100" value="${Math.max(0, Math.min(100, estimate ? estimate.percent : usage.percent))}" aria-label="上下文${source}占用">${percent}</progress>` : ""}${estimate ? `<p>${projection} = ${number(estimate.total_tokens)} tokens。${basis || "包含已保存上下文；新输入与工具结果会继续增加占用。"}</p>` : ""}<p>${e(measured)}${!limit ? ' <a href="#models">填写模型上下文上限</a>后才能计算占比和判断压缩时机。' : ""}</p><p>${e(metrics.cacheDetail)} ${e(metrics.costDetail)}</p><p>${e(metrics.scope)}</p></div>`;
 }
 function renderDiarySettings(p, diary) {
+  const first = diary?.budget_choice_required === true;
+  const daily = first ? DEFAULT_DIARY_LIMIT : diary?.daily_memory_tokens ?? DEFAULT_DIARY_LIMIT;
+  const mode = diary?.budget_unlimited ? "unlimited" : daily === DEFAULT_DIARY_LIMIT ? "default" : "limited";
   return `<div class="row context-options">
     <label><input id="context-diary-enabled" type="checkbox" name="diary_enabled" ${diaryEnabled(p) ? "checked" : ""}>自动整理为日记</label>
     <small>默认关闭。只控制后续生成。已有有效日记仍按历史范围用于上下文。</small>
   </div>
   <p class="muted">上下文保留有效日记与尚未覆盖的原文。没有日记时带入完整有效历史。已有日记按篇追加，不重新总结。原始档案始终保留，超出模型容量时会明确提示。</p>
   <div data-diary-settings ${diaryEnabled(p) ? "" : "hidden"}>
-    ${diary?.budget_choice_required === true ? `<div class="context-fields">
+    ${first || Number.isFinite(diary?.daily_memory_tokens) ? `<div class="context-fields">
       <label>本会话的每日整理额度
         <select id="context-diary-budget" name="diary_budget_mode" aria-describedby="context-diary-budget-hint" required${diaryEnabled(p) ? "" : " disabled"}>
-          <option value="">请选择额度方式</option>
-          <option value="limited">设置每日限额</option>
-          <option value="unlimited">不限额</option>
+          <option value="default"${mode === "default" ? " selected" : ""}>默认 · 每天最多 50 万 token</option>
+          <option value="limited"${mode === "limited" ? " selected" : ""}>自定义限额</option>
+          <option value="unlimited"${mode === "unlimited" ? " selected" : ""}>不限额</option>
         </select>
       </label>
-      <label>每日上限（tokens）
-        <input id="context-diary-limit" name="diary_daily_limit" type="number" required min="1" max="10000000" step="1" placeholder="1 至 10,000,000" disabled>
+      <label data-diary-amount${mode === "limited" ? "" : " hidden"}>每日上限（token）
+        <input id="context-diary-limit" name="diary_daily_limit" type="number" required min="${first ? 1 : 0}" max="10000000" step="1" value="${e(daily)}"${!diaryEnabled(p) || mode !== "limited" ? " disabled" : ""}>
+        ${first ? "" : "<small>设为 0 可停止整理。</small>"}
       </label>
-      <small id="context-diary-budget-hint">读取原文、生成日记都消耗 token。以 1M 窗口从 80% 降到 50% 为例，光原文就可能超过 30 万 token。限额较低时会分批、跨天整理，不限额可能产生高额费用。可在「记忆检索 → 自动检索与用量」中修改。</small>
+      <small id="context-diary-budget-hint">达到触发比例才会调用模型，按实际用量计费。1M 窗口从 80% 降至 50%，仅原文就可能超过 30 万 token。额度用完会跨天继续，不限额可能产生高额费用。</small>
     </div>` : ""}
     <div class="context-fields">
       <label>开始整理的占用比例（%）<input name="compression_trigger_percent" type="number" required min="10" max="95" step="1" value="${e(p.compression_trigger_percent ?? 80)}"></label>
@@ -107,7 +112,7 @@ function renderDiaryState(current) {
   if (diary.progress === "waiting") {
     progress = "正在等待整理额度，额度恢复后自动继续。每日额度在北京时间早上 8 点重置。";
     if (!unlimited && diary.daily_memory_tokens === 0) progress = "每日限额为 0，已停止整理。调高额度后可继续。";
-    else if (!unlimited && diary.budget_used === 0) progress = "每日限额不足以整理最早一段完整对话，可在「记忆检索 → 自动检索与用量」中调整。";
+    else if (!unlimited && diary.budget_used === 0) progress = "每日限额不足以整理最早一段完整对话，请调高上方的每日整理额度并保存。";
   }
   return `<div class="context-diary-state">
     <p class="muted">日记 ${number(diary.count ?? diary.entries?.length ?? 0)} 篇 · 覆盖 ${number(diary.covered_messages ?? 0)} 条原文 · 剩余 ${number(diary.remaining_messages ?? current.available_messages ?? 0)} 条原文 · ${number(diary.chars ?? 0)} 字符${diary.enabled === false ? "；自动整理已关闭，已有有效日记仍按历史设置使用" : ""}。</p>
@@ -128,13 +133,17 @@ export function renderContextPanel(app) {
   const p = current?.policy;
   return `<section class="panel panel-body session-context-panel"><div class="row"><h2>所选档案的上下文</h2><div class="spacer"></div><a href="#bindings" class="btn small">切换使用的会话</a></div><div class="context-session-select"><label for="context-session">查看会话档案</label><select id="context-session">${choices.map((item) => `<option value="${e(item.id)}" ${item.id === selected ? "selected" : ""}>${e(item.name || item.id)}${item.id === s.session ? "（正在使用）" : ""}</option>`).join("")}</select><small>仅切换查看的档案，不改变当前使用的会话。</small></div>${renderContextMeter(current)}${p ? `<form id="context-form"><div class="context-session-select"><label for="context-history-scope">历史范围</label><select id="context-history-scope" name="history_scope"><option value="persona" ${p.history_scope === "persona" ? "selected" : ""}>仅当前人格版本</option><option value="session" ${p.history_scope !== "persona" ? "selected" : ""}>此会话全部历史（含旧人格）</option></select></div>${renderDiarySettings(p, current.diary)}<div class="row context-options"><label><input type="checkbox" name="history_enabled" ${(p.history_enabled ?? p.recent_lines !== 0) ? "checked" : ""}>带入历史消息</label><label><input type="checkbox" name="include_facts" ${p.include_facts ? "checked" : ""}>带入共享事实</label><div class="spacer"></div><button class="btn primary small" type="submit" ${s.chatBusy ? "disabled" : ""}>保存所选档案设置</button></div><p class="muted">当前范围内有 ${number(current.available_messages ?? 0)} 条有效历史消息（档案共 ${number(current.stored_messages ?? 0)} 条）。设置仅在点击保存后生效。</p>${renderDiaryState(current)}<p class="form-error" id="context-error" role="alert"></p></form>` : ""}</section>`;
 }
-function diaryBudget(data) {
+function diaryBudget(data, saved) {
   const mode = data.get("diary_budget_mode");
-  if (mode === "unlimited") return { unlimited_memory_tokens: true };
-  if (mode !== "limited") throw Error("首次开启自动日记时，请选择每日限额或不限额。");
-  const limit = Number(data.get("diary_daily_limit"));
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000000)
-    throw Error("每日整理额度须为 1 至 10,000,000 之间的整数。");
+  const first = saved?.budget_choice_required === true;
+  if (mode === "unlimited") return saved?.budget_unlimited ? undefined : { unlimited_memory_tokens: true };
+  if (!mode && !first) return;
+  if (mode !== "limited" && mode !== "default") throw Error("请选择每日限额或不限额。");
+  const raw = mode === "default" ? String(DEFAULT_DIARY_LIMIT) : data.get("diary_daily_limit");
+  const limit = Number(raw);
+  if (!raw?.trim() || !Number.isSafeInteger(limit) || limit < (first ? 1 : 0) || limit > 10000000)
+    throw Error(`每日整理额度须为 ${first ? 1 : 0} 至 10,000,000 之间的整数。`);
+  if (!first && !saved?.budget_unlimited && limit === saved?.daily_memory_tokens) return;
   return { daily_memory_tokens: limit, unlimited_memory_tokens: false };
 }
 export function bindContextSettings(app, reload) {
@@ -151,7 +160,7 @@ export function bindContextSettings(app, reload) {
     };
   const form = app.content.querySelector("#context-form");
   const loaded = app.state.memoryLoadedSession;
-  const chooseBudget = app.state.memoryContext?.diary?.budget_choice_required === true;
+  const savedDiary = app.state.memoryContext?.diary;
   const diarySwitch = app.content.querySelector("#context-diary-enabled");
   const bindDefaults = () => {
     const reset = app.content.querySelector("[data-diary-defaults]");
@@ -163,10 +172,12 @@ export function bindContextSettings(app, reload) {
   if (diarySwitch && form) {
     const mode = form.querySelector("#context-diary-budget");
     const limit = form.querySelector("#context-diary-limit");
+    const amount = form.querySelector("[data-diary-amount]");
     const syncBudget = () => {
       if (!mode || !limit) return;
       mode.disabled = !diarySwitch.checked;
       limit.disabled = mode.disabled || mode.value !== "limited";
+      if (amount) amount.hidden = mode.value !== "limited";
     };
     if (mode) mode.onchange = syncBudget;
     diarySwitch.onchange = () => {
@@ -210,10 +221,11 @@ export function bindContextSettings(app, reload) {
              context.compression_target_percent < 5 || context.compression_trigger_percent < 10 || context.compression_trigger_percent > 95 ||
              context.compression_target_percent >= context.compression_trigger_percent)
           throw Error("整理比例须为整数：触发比例为 10%–95%，目标至少为 5% 且低于触发比例。");
+        const budget = context.diary_enabled ? diaryBudget(data, savedDiary) : undefined;
         const value = await api("/api/session/context", {
           id: loaded,
           context,
-          ...(chooseBudget && context.diary_enabled ? { diary_budget: diaryBudget(data) } : {}),
+          ...(budget ? { diary_budget: savedDiary?.budget_choice_required ? { ...budget, initial_selection: true } : budget } : {}),
         });
         if (loaded === viewedSession(app.state)) app.state.memoryContext = value;
         if (loaded === app.state.session) app.state.sessionContext = value;

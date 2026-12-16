@@ -106,7 +106,7 @@ async function initialize(
   modelConfig.diagnostics = diagnostics;
   const memory = new Memory(resolve(root, config.memory.root), logger);
   await memory.init();
-  const memoryEngine = new MemoryEngine(memory);
+  const memoryEngine = new MemoryEngine(memory, config.memory);
   (memory as any).engine = memoryEngine;
   const pendingDiaries = await memoryEngine.recoverSummaries();
   for (const [id, p] of Object.entries<any>(config.personas)) {

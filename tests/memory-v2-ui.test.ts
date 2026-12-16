@@ -252,7 +252,7 @@ test("knowledge view escapes sources and separates measured cumulative usage fro
   assert.match(html, /含 1 次未报告用量请求/);
   assert.match(
     html,
-    /name="daily_memory_tokens" required min="0" max="10000000" step="1" value="20000"/,
+    /name="daily_memory_tokens" required min="0" max="10000000" step="1" value="500000"/,
   );
   assert.match(html, /0 会停止后续整理。已有有效日记仍可使用/);
   assert.match(html, /name="unlimited_memory_tokens">不限制每日整理额度/);

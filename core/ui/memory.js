@@ -4,7 +4,7 @@
  */
 import { api, escapeHTML as e, viewedSession, sessionName } from "./api.js";
 import { icon } from "./icons.js";
-import { renderContextPanel, bindContextSettings } from "./context.js";
+import { renderContextPanel, bindContextSettings, DEFAULT_DIARY_LIMIT } from "./context.js";
 const bytes = (n) =>
   n < 1024
     ? `${n} B`
@@ -297,7 +297,7 @@ function renderKnowledge(s, data) {
     '<p class="empty">暂无匹配记忆。可以调整关键词；没有相关内容时不会强行带入。</p>'
   }</div>${renderKnowledgePaging(s, data)}${data.trace ? `<details class="memory-recall-trace"><summary>上次聊天的自动检索</summary><p class="muted">这是上次聊天补充相关记忆的记录，不是当前搜索结果；检索本身不调用模型。</p><p class="muted">查询：${e(data.trace.query || "（无）")} · 选中 ${data.trace.selected?.length || 0} 条 · 估算 ${Number(data.trace.estimated_tokens || 0).toLocaleString()} tokens</p></details>` : ""}<details class="memory-settings"><summary>自动检索与用量</summary><p class="muted">聊天时按话题补充未带入上下文的记忆，例如插件经历、共享空间记录，或已整理成日记的旧对话细节。完整原文已在上下文时会跳过相同正文。检索不额外调用模型，补充内容计入本轮输入 token。</p><form id="memory-settings-form"><div class="context-fields"><label>普通经历半衰期（天）<input type="number" name="half_life_days" required min="1" max="3650" value="${e(settings.half_life_days ?? 30)}"><small>仅影响额外检索的排序，不删除原文，也不按天压缩对话。</small></label><label>额外检索片段上限（估算 token）<input type="number" name="recall_tokens" required min="0" max="4000" value="${e(settings.recall_tokens ?? 800)}"><small>默认 800，仅限制额外补充的相关片段，不是完整上下文预算。</small></label>
       <label>每日记忆整理额度（估算 token）
-        <input type="number" id="memory-daily-limit" name="daily_memory_tokens" required min="0" max="10000000" step="1" value="${e(settings.daily_memory_tokens ?? 20000)}"${settings.unlimited_memory_tokens === true ? " disabled" : ""}>
+        <input type="number" id="memory-daily-limit" name="daily_memory_tokens" required min="0" max="10000000" step="1" value="${e(settings.daily_memory_tokens ?? DEFAULT_DIARY_LIMIT)}"${settings.unlimited_memory_tokens === true ? " disabled" : ""}>
         <small>仅在触发整理时消耗；关闭自动日记不会生成新日记。限额模式下，0 会停止后续整理。已有有效日记仍可使用。</small>
       </label>
     </div>
@@ -495,7 +495,7 @@ export function bindMemory(app) {
         const amount = Number(data.get("daily_memory_tokens"));
         // Editing recall alone must not count as choosing a daily budget.
         const budget = {};
-        if (!unlimitedNow && data.has("daily_memory_tokens") && amount !== (saved.daily_memory_tokens ?? 20000))
+        if (!unlimitedNow && data.has("daily_memory_tokens") && amount !== (saved.daily_memory_tokens ?? DEFAULT_DIARY_LIMIT))
           budget.daily_memory_tokens = amount;
         if (budget.daily_memory_tokens !== undefined || unlimitedNow !== (saved.unlimited_memory_tokens === true))
           budget.unlimited_memory_tokens = unlimitedNow;

@@ -21,7 +21,7 @@ import { taskReference, type TransientTaskSnapshot } from "./session-task.ts";
 import { timezone, timeContext, timeLabel, messageTime, summaryTime, TIME_GUIDANCE } from "./time.ts";
 import { safeId } from "./memory.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { estimateTokens, remainingMemoryTokens, MAX_DAILY_MEMORY_TOKENS } from "./memory-engine.ts";
+import { estimateTokens, remainingMemoryTokens, DEFAULT_DAILY_MEMORY_TOKENS, LEGACY_DAILY_MEMORY_TOKENS, MAX_DAILY_MEMORY_TOKENS } from "./memory-engine.ts";
 import type { ChannelRoute } from "./channels.ts";
 import { shortSummaryKey, shortContext, compressShort, consolidateLong, shouldDeferShortToLong } from "./memory-lifecycle.ts";
 import { attribution, historyTail, originNote, originOf, speakerOf, speakerText } from "./provenance.ts";
@@ -48,8 +48,11 @@ function estimatedRequestTokens(messages: ChatMessage[], tools: unknown[], langu
   return estimateTokens(promptText(reasoningLanguageMessages(messages, language)) + JSON.stringify(tools));
 }
 function needsDiaryBudget(state: any, enabled?: boolean) {
-  return !enabled && !!state && !state.settings.memory_budget_selected && !state.settings.unlimited_memory_tokens &&
-    (state.settings.daily_memory_tokens ?? 20000) === 20000 && !state.diaries?.length && !state.usage?.memory?.requests;
+  if (enabled || !state || state.settings.memory_budget_selected || state.settings.unlimited_memory_tokens) return false;
+  // Legacy summaries retain their old allowance until the user enables diaries.
+  const daily = state.settings.daily_memory_tokens ?? DEFAULT_DAILY_MEMORY_TOKENS;
+  return daily === LEGACY_DAILY_MEMORY_TOKENS ||
+    (daily === DEFAULT_DAILY_MEMORY_TOKENS && !state.diaries?.length && !state.usage?.memory?.requests);
 }
 
 export class Sessions {
@@ -247,7 +250,7 @@ export class Sessions {
         invalid: diary.invalid, enabled: !!policy.diary_enabled, ...(diary.paused ? { paused: diary.paused } : {}),
         ...(typeof last?.memory_notice === "string" ? { notice: last.memory_notice } : {}),
         ...(progress ? { progress } : {}),
-        daily_memory_tokens: state?.settings.daily_memory_tokens ?? 20000,
+        daily_memory_tokens: state?.settings.daily_memory_tokens ?? DEFAULT_DAILY_MEMORY_TOKENS,
         budget_used: state?.daily?.day === new Date().toISOString().slice(0, 10) ? state.daily.reserved : 0,
         ...(needsDiaryBudget(state, policy.diary_enabled) ? { budget_choice_required: true } : {}),
         ...(state?.settings.unlimited_memory_tokens ? { budget_unlimited: true, budget_remaining: Number.MAX_SAFE_INTEGER }
@@ -287,7 +290,7 @@ export class Sessions {
     return { status, policy, state, scope, diary, reference, zone, provider: p.provider, limit: limit.tokens,
       reserve: reservedOutput, fixed, historyCost: calibration?.history };
   }
-  async updateContext(id: string, input: any, budget?: { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean }) {
+  async updateContext(id: string, input: any, budget?: { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean; initial_selection?: boolean }) {
     safeId(id);
     if (
       this.memoryMaintenance ||
@@ -308,14 +311,26 @@ export class Sessions {
           !(budget?.unlimited_memory_tokens === false && Number.isSafeInteger(budget.daily_memory_tokens) &&
             budget.daily_memory_tokens! > 0 && budget.daily_memory_tokens! <= MAX_DAILY_MEMORY_TOKENS))
         throw Error("首次开启自动日记，请选择每日整理限额（1–10000000）或明确选择不限额。整理会消耗模型 token。");
-      if (first) await engine.updateMemoryBudget(id, budget);
+      const changeBudget = !!engine && policy.diary_enabled && budget !== undefined;
+      if (changeBudget) {
+        if (budget?.initial_selection && !first) throw Error("整理额度已在其他页面修改，请刷新后重试。");
+        if (budget?.unlimited_memory_tokens !== true &&
+            !(budget?.unlimited_memory_tokens === false && Number.isSafeInteger(budget.daily_memory_tokens) &&
+              budget.daily_memory_tokens! >= 0 && budget.daily_memory_tokens! <= MAX_DAILY_MEMORY_TOKENS))
+          throw Error("请填写有效的每日整理限额或选择不限额。");
+        if (!old.diary_enabled) await engine.updateMemoryBudget(id, budget, first);
+      }
       if (old.diary_enabled && !policy.diary_enabled && needsDiaryBudget(state, false))
-        await engine.updateMemoryBudget(id, { daily_memory_tokens: state.settings.daily_memory_tokens ?? 20000 });
+        await engine.updateMemoryBudget(id, { daily_memory_tokens: state.settings.daily_memory_tokens ?? DEFAULT_DAILY_MEMORY_TOKENS }, true);
       if (!policy.diary_enabled || !policy.history_enabled || old.history_scope !== policy.history_scope) {
         await this.diaries.cancel(id);
         if (engine && (await engine.state(id)).diary_job) await engine.saveDiaryJob(id);
       }
       await this.services.memory.saveSessionMeta(id, { context: policy });
+      // An old job must never spend a raised allowance under a scope we just disabled.
+      if (changeBudget && old.diary_enabled) await engine.updateMemoryBudget(id, budget);
+      if (changeBudget && policy.history_enabled && old.history_scope === policy.history_scope &&
+          (state?.diary_job || this.diaries.busy(id))) this.diaries.start(id, undefined, true);
     } finally {
       this.locks.delete(id);
     }

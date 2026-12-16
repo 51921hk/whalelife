@@ -13,6 +13,7 @@ import { Sessions } from "../core/session.ts";
 import { contextPolicy, validateContext } from "../core/session-context.ts";
 import { temporaryDirectory } from "./temporary-directory.ts";
 import { fittingDiaryPrefix } from "../core/context-material.ts";
+import { promptText } from "../core/tool-content.ts";
 
 function gate() {
   let resolve!: () => void;
@@ -30,7 +31,7 @@ test("maintenance capacity fits complete exchanges without splitting an oversize
   assert.deepEqual(fittingDiaryPrefix(additions, part => part.length <= 4), additions.slice(0, 3));
 });
 
-async function fixture(t: TestContext, enabled = false, limit = 30000, cached = false) {
+async function fixture(t: TestContext, enabled = false, limit = 30000, cached = false, daily: number | null = 200000) {
   const root = await temporaryDirectory("whale-diary-context-");
   const logger: any = { info() {}, warn() {}, error() {} };
   const memory = new Memory(join(root, "memory"), logger);
@@ -54,7 +55,7 @@ async function fixture(t: TestContext, enabled = false, limit = 30000, cached = 
   sessions = new Sessions(root, config, services);
   await memory.saveSessionMeta("one", { name: "合成测试" });
   await memory.currentSession({ id: "one" });
-  await engine.settings("one", { ...(await engine.state("one")).settings, daily_memory_tokens: 200000 }, []);
+  if (daily !== null) await engine.updateMemoryBudget("one", { daily_memory_tokens: daily });
   const seed = async (count: number, size = 500) => {
     for (let i = 0; i < count; i++) await memory.appendEvent({ session: "one", type: "message", role: i % 2 ? "assistant" : "user",
       text: `原文编号${i}：暗号蓝帆5921。` + "风".repeat(size), ts: new Date(Date.now() - 30 * 86400000 + i * 1000).toISOString() });
@@ -82,7 +83,7 @@ test("large windows cap a diary by both the serialized input and the available d
     assert.equal(planDiaryBatch({ ...options, remaining: 0 }).rows.length, 0);
     assert.equal(planDiaryBatch({ ...options, remaining: 900 }).rows.length, 0);
   }
-  assert.equal(remainingMemoryTokens({ settings: {}, daily: { day: "2000-01-01", reserved: 19999 } }), 20000);
+  assert.equal(remainingMemoryTokens({ settings: {}, daily: { day: "2000-01-01", reserved: 19999 } }), 500000);
   assert.equal(waitingForDiaryHistory(rows, "missing", 1048576), false);
 });
 
@@ -162,6 +163,65 @@ test("automatic diary respects the session retry switch and never reruns chat", 
   assert.equal(state.usage.chat.requests, 1);
   assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! <= 50);
   assert.equal(state.diary_job, undefined);
+});
+
+async function defaultLargeWindow(t: TestContext) {
+  const f = await fixture(t, true, 1048576, true, null);
+  f.config.models[0].model = "deepseek-flash";
+  const chat = f.services.llm.chat;
+  f.services.llm.chat = async (request: any) => {
+    const response = await chat(request);
+    const input = request.max_tokens ? JSON.stringify(request.messages) : promptText(request.messages) + JSON.stringify(request.tools);
+    return { ...response, usage: { prompt_tokens: estimateTokens(input), completion_tokens: 25 } };
+  };
+  await f.seed(140, 4000);
+  return f;
+}
+
+test("1M with the default guard reaches 50% without manual setup, replay or loss of original messages", async t => {
+  const f = await defaultLargeWindow(t);
+  const original = await f.memory.readSession("one");
+  const before = await f.sessions.contextStatus("one");
+  assert.equal(before.diary.budget_remaining, 500000);
+  assert.ok(before.context_estimate.percent! >= 80 && before.context_estimate.percent! < 90);
+  await f.sessions.chat("one", "新消息", () => {});
+  await f.sessions.diaries.wait("one");
+  const requests = f.calls.filter(c => c.max_tokens);
+  assert.equal(requests.length, 1);
+  const reserved = estimateTokens(JSON.stringify(requests[0].messages)) + requests[0].max_tokens;
+  assert.ok(reserved > 300000 && reserved <= 500000);
+  const after = await f.sessions.contextStatus("one");
+  assert.ok(after.context_estimate.percent! <= 50);
+  assert.equal(after.diary.count, 1);
+  assert.equal(after.diary.budget_remaining, 500000 - estimateTokens(JSON.stringify(requests[0].messages)) - 25);
+  await f.sessions.chat("one", "下一句", () => {});
+  await f.sessions.diaries.wait("one");
+  assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+  assert.equal(f.calls.filter(c => !c.max_tokens).length, 2);
+  assert.deepEqual((await f.memory.readSession("one")).slice(0, original.length), original);
+});
+
+test("1M default with part of today's allowance already used resumes only the uncovered prefix tomorrow", async t => {
+  const f = await defaultLargeWindow(t);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.parse("2026-12-10T23:59:50Z") });
+  assert.ok(await f.engine.reserveConsolidation("one", 300000));
+  await f.sessions.chat("one", "继续", () => {});
+  await f.sessions.diaries.wait("one");
+  const first = await f.engine.state("one");
+  assert.equal(first.diary_job?.phase, "budget");
+  assert.ok(first.daily.reserved > 300000 && first.daily.reserved <= 500000);
+  assert.ok(first.diaries.length > 0);
+  assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! > 50);
+  t.mock.timers.tick(12000);
+  await f.sessions.diaries.wait("one");
+  const last = await f.engine.state("one");
+  assert.equal(last.diary_job, undefined);
+  assert.ok(last.daily.reserved > 0 && last.daily.reserved <= 500000);
+  assert.ok(last.diaries.length > first.diaries.length);
+  const ids = last.diaries.flatMap(item => item.source_ids);
+  assert.deepEqual(ids, (await f.memory.readSession("one")).slice(0, ids.length).map(row => row.id));
+  assert.ok((await f.sessions.contextStatus("one")).context_estimate.percent! <= 50);
+  assert.equal(f.calls.filter(c => !c.max_tokens).length, 1);
 });
 
 test("1M official connection with unlimited allowance reaches 50% from 80% in a single request", async t => {
@@ -262,6 +322,39 @@ test("an interrupted paid attempt never replays on boot or ordinary chat, recove
   assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
   assert.deepEqual((await f.engine.state("one")).diaries[0].source_ids, rows.map(row => row.id));
 });
+
+for (const source of ["upgrade", "settings"] as const)
+  test("a waiting diary resumes once on the same day after a limit increase via " + source, async t => {
+    const f = await fixture(t, true, 20000, false, 20000);
+    await f.seed(2, 5200);
+    assert.ok(await f.engine.reserveConsolidation("one", 20000));
+    await f.sessions.chat("one", "继续", () => {});
+    await f.sessions.diaries.wait("one");
+    const before = await f.engine.state("one");
+    assert.equal(before.diary_job?.phase, "budget");
+    assert.equal(f.calls.filter(c => c.max_tokens).length, 0);
+    let sessions = f.sessions;
+    if (source === "upgrade") {
+      await sessions.close();
+      delete before.settings.memory_budget_selected;
+      await writeFile(join(f.memory.sessionDir("one"), "knowledge", "state.json"), JSON.stringify(before));
+      const engine = new MemoryEngine(f.memory, f.config.memory);
+      sessions = new Sessions(f.root, f.config, { ...f.services, memoryEngine: engine });
+      t.after(() => sessions.close());
+      for (const id of await engine.recoverSummaries()) sessions.diaries.start(id);
+    } else {
+      await sessions.updateContext("one", { diary_enabled: true, history_enabled: true, history_scope: "session", include_facts: true },
+        { daily_memory_tokens: 500000, unlimited_memory_tokens: false });
+    }
+    await sessions.diaries.wait("one");
+    const state = await f.engine.state("one");
+    assert.equal(state.settings.daily_memory_tokens, 500000);
+    assert.equal(state.daily.reserved, 20125);
+    assert.equal(state.diary_job, undefined);
+    assert.equal(state.diaries.length, 1);
+    assert.equal(f.calls.filter(c => c.max_tokens).length, 1);
+    assert.equal(f.calls.filter(c => !c.max_tokens).length, 1);
+  });
 
 test("exhausted allowance wakes up across UTC midnight without a new chat", async t => {
   const f = await fixture(t, true, 20000);

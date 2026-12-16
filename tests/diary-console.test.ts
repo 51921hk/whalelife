@@ -74,21 +74,29 @@ test("automatic diary options explain batching and require explicit opt-in for a
     /data-diary-settings hidden>[\s\S]*name="diary_retry_on_length" checked/);
 });
 
-test("only the first activation asks for an explicit daily budget and warns about charges", () => {
+test("the daily guard is preselected on activation, and saved choices stay editable next to the switch", () => {
   const app = ui();
   assert.doesNotMatch(renderContextPanel(app), /id="context-diary-budget"/);
   app.state.memoryContext.diary.budget_choice_required = true;
   const initial = renderContextPanel(app);
   assert.match(initial, /data-diary-settings hidden>[\s\S]*id="context-diary-budget"[^>]*required[^>]*disabled/);
-  assert.match(initial, /<option value="">请选择[^<]*<\/option>/);
+  assert.match(initial, /<option value="default" selected>默认.*50 万 token<\/option>/);
   assert.match(initial, /<option value="limited">[^<]*限额<\/option>/);
   assert.match(initial, /<option value="unlimited">不限额<\/option>/);
   assert.doesNotMatch(initial, /<option value="(?:limited|unlimited)"[^>]*selected/);
   assert.match(initial, /id="context-diary-limit"[^>]*required[^>]*min="1"[^>]*max="10000000"[^>]*disabled/);
   assert.match(initial, /不限额.*高额费用/);
   assert.match(initial, /1M.*30 万 token.*跨天/);
+  app.state.memoryContext.diary.daily_memory_tokens = 20000;
+  assert.match(renderContextPanel(app), /value="default" selected[\s\S]*id="context-diary-limit"[^>]*value="500000"/);
+  delete app.state.memoryContext.diary.daily_memory_tokens;
   app.state.memoryContext.diary.budget_choice_required = false;
   assert.doesNotMatch(renderContextPanel(app), /id="context-diary-budget"/);
+  app.state.memoryContext.policy.diary_enabled = true;
+  Object.assign(app.state.memoryContext.diary, { daily_memory_tokens: 20000 });
+  assert.match(renderContextPanel(app), /value="limited" selected[\s\S]*min="0"[^>]*value="20000">/);
+  Object.assign(app.state.memoryContext.diary, { budget_unlimited: true });
+  assert.match(renderContextPanel(app), /value="unlimited" selected[\s\S]*value="20000" disabled/);
 });
 
 test("diary status distinguishes reservations, limit, unlimited use and background progress", () => {
@@ -114,7 +122,7 @@ test("diary status distinguishes reservations, limit, unlimited use and backgrou
   assert.match(paused, /日记整理已暂停[\s\S]*data-diary-retry/);
 });
 
-for (const choice of ["limited", "unlimited", "off"]) {
+for (const choice of ["default", "limited", "unlimited", "off"]) {
   test(`first activation saves only an explicit diary budget for the viewed archive (${choice})`, async t => {
     const app = ui(), posts: any[] = [];
     app.state.memoryContext.diary.budget_choice_required = true;
@@ -154,7 +162,7 @@ for (const choice of ["limited", "unlimited", "off"]) {
       assert.match(error.textContent, /整数/);
     }
     amount.value = "10000000";
-    if (choice === "unlimited") { mode.value = "unlimited"; mode.onchange(); }
+    if (choice === "unlimited" || choice === "default") { mode.value = choice; mode.onchange(); }
     if (choice === "off") { enabled.checked = false; enabled.onchange(); }
     assert.equal(mode.disabled, choice === "off");
     assert.equal(amount.disabled, choice !== "limited");
@@ -162,8 +170,8 @@ for (const choice of ["limited", "unlimited", "off"]) {
     await save();
     assert.deepEqual(posts, [{ id: "two", context: { diary_enabled: choice !== "off", history_scope: "session",
       history_enabled: true, include_facts: false, compression_trigger_percent: 80, compression_target_percent: 50 },
-      ...(choice === "off" ? {} : { diary_budget: choice === "limited"
-        ? { daily_memory_tokens: 10000000, unlimited_memory_tokens: false } : { unlimited_memory_tokens: true } }),
+      ...(choice === "off" ? {} : { diary_budget: choice === "unlimited" ? { unlimited_memory_tokens: true, initial_selection: true }
+        : { daily_memory_tokens: choice === "default" ? 500000 : 10000000, unlimited_memory_tokens: false, initial_selection: true } }),
     }]);
     assert.equal(app.state.session, "one");
   });

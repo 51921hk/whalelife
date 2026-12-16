@@ -495,6 +495,8 @@ for (const scenario of ["disabled", "indivisible", "twice", "budget", "unknown u
   "network", "cancelled", "source changed", "overflow", "settlement failure", "reservation race"] as const)
   test("diary retry guard: " + scenario, async t => {
     const f = await fixture(t, scenario === "indivisible" ? 2 : 6);
+    if (scenario === "budget" || scenario === "unknown usage")
+      await f.engine.updateMemoryBudget("one", { daily_memory_tokens: 20000 });
     const controller = new AbortController();
     const opts = { ...f.options, retryOnLength: scenario !== "disabled", signal: controller.signal,
       canFreeSpace: (count: number) => scenario !== "overflow" || count === f.rows.length };
@@ -631,10 +633,13 @@ test("insufficient budget and capacity do not send requests or auto-pause", asyn
   assert.equal(state.usage.memory.requests, 0); assert.deepEqual(state.diary_failures, {}); assert.equal(state.daily.reserved, 0);
 });
 
-test("large context diary budgets are explicitly configurable without raising the default", async t => {
+test("a large diary can reserve from the default guard and never exceed the remaining balance", async t => {
   const f = await fixture(t);
-  assert.equal((await f.engine.state("one")).settings.daily_memory_tokens, 20000);
-  assert.equal(await f.engine.reserveMemoryRequest("one", 300000), null);
+  assert.equal((await f.engine.state("one")).settings.daily_memory_tokens, 500000);
+  const initial = await f.engine.reserveMemoryRequest("one", 300000);
+  assert.ok(initial);
+  assert.equal(await f.engine.reserveMemoryRequest("one", 200001), null);
+  await f.engine.settleMemoryRequest("one", initial, undefined, { notSent: true });
   const settings = { ...(await f.engine.state("one")).settings, daily_memory_tokens: MAX_DAILY_MEMORY_TOKENS };
   await f.engine.settings("one", settings, []);
   const restarted = new MemoryEngine(f.memory);

@@ -6,6 +6,7 @@ import { readFile, mkdir, lstat } from "node:fs/promises";
 import { join, relative, resolve, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { atomic, safeId, type Memory } from "./memory.ts";
+import { contextPolicy } from "./session-context.ts";
 import { occurrence, collectTimes, timestamp } from "./time.ts";
 import { applyCognitions, cognitionRevision, undoCognition, type CognitionMaintenance } from "./cognition.ts";
 import { attribution, collectOrigins, originOf, pluginOrigin, speakerOf, validateAttribution, validateOrigin } from "./provenance.ts";
@@ -18,6 +19,8 @@ import { diaryRowInScope, validateDiaryEntry, validateDiaryScope, validateDiaryS
   type DiaryEntry, type DiaryFailure, type DiaryJob } from "./memory-diary-state.ts";
 
 export const charCount = (text: string) => Array.from(text).length;
+export const DEFAULT_DAILY_MEMORY_TOKENS = 500_000;
+export const LEGACY_DAILY_MEMORY_TOKENS = 20_000;
 export const MAX_DAILY_MEMORY_TOKENS = 10000000;
 type MemoryBudget = { daily_memory_tokens?: number; unlimited_memory_tokens?: boolean };
 type MemorySettings = MemoryBudget & {
@@ -29,7 +32,7 @@ type MemorySettings = MemoryBudget & {
 const validDailyLimit = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= MAX_DAILY_MEMORY_TOKENS;
 function dailyMemoryLimit(settings?: MemoryBudget) {
   if (settings?.unlimited_memory_tokens === true && Object.hasOwn(settings, "unlimited_memory_tokens")) return Infinity;
-  const daily = settings?.daily_memory_tokens ?? 20000;
+  const daily = settings?.daily_memory_tokens ?? DEFAULT_DAILY_MEMORY_TOKENS;
   return validDailyLimit(daily) ? daily : 0;
 }
 function memoryBudgetChanges(input: MemoryBudget) {
@@ -130,7 +133,7 @@ const initial = () => ({
     enabled: true,
     half_life_days: 30,
     recall_tokens: 800,
-    daily_memory_tokens: 20000,
+    daily_memory_tokens: DEFAULT_DAILY_MEMORY_TOKENS,
   } as MemorySettings,
   daily: { day: "", reserved: 0 },
   usage: {
@@ -331,8 +334,10 @@ export class MemoryEngine {
   types = new Map<string, { owner: string; version: number }>();
   maintenance: (id?: string) => boolean = () => false;
   inputEditGuard: (id: string) => (() => void) = () => () => {};
-  constructor(memory: Memory) {
+  private readonly memoryDefaults: Record<string, unknown>;
+  constructor(memory: Memory, memoryDefaults: Record<string, unknown> = {}) {
     this.memory = memory;
+    this.memoryDefaults = memoryDefaults;
   }
   // Every managed path rejects links, including the root and existing target.
   private async path(...parts: string[]) {
@@ -365,7 +370,9 @@ export class MemoryEngine {
   private async valid(id: string) {
     safeId(id);
     if (this.maintenance(id)) throw Error("记忆维护中，请稍后重试");
-    if ((await this.memory.sessionMeta(id))?.deleted) throw Error("会话已删除");
+    const meta = await this.memory.sessionMeta(id);
+    if (meta?.deleted) throw Error("会话已删除");
+    return meta?.context;
   }
   private async documentFile(id: string, owner: string, key: string) {
     await this.valid(id);
@@ -421,9 +428,29 @@ export class MemoryEngine {
     });
   }
   async state(id: string) {
-    await this.valid(id);
-    const s = await this.json(await this.file(id), initial());
+    const context = await this.valid(id);
+    const saved = await this.json(await this.file(id), undefined);
+    const s = saved === undefined ? initial() : saved;
     validateMemoryState(s);
+    // Old releases wrote 20k even when nobody edited the limit. Never lift
+    // explicit choices, including zero, or change the old summary policy.
+    const settings = s.settings;
+    const previous = saved?.settings.daily_memory_tokens;
+    if (!settings.memory_budget_selected && !settings.unlimited_memory_tokens &&
+        (previous === undefined || previous === LEGACY_DAILY_MEMORY_TOKENS ||
+          (previous === DEFAULT_DAILY_MEMORY_TOKENS && settings.memory_budget_selected === false))) {
+      const legacy = contextPolicy(this.memoryDefaults, context).memory_mode === "legacy";
+      // Distinguish our own default from an older, manually configured 500k.
+      settings.memory_budget_selected = false;
+      settings.daily_memory_tokens = legacy ? LEGACY_DAILY_MEMORY_TOKENS : DEFAULT_DAILY_MEMORY_TOKENS;
+      // Recheck a waiting batch once with the new allowance. Do not replay a
+      // request whose delivery is uncertain or clear a recorded failure.
+      if (!legacy && previous !== DEFAULT_DAILY_MEMORY_TOKENS &&
+          s.diary_job?.phase === "budget" && !s.diary_failures?.[s.diary_job.scope]) {
+        s.diary_job.phase = "ready";
+        delete s.diary_job.waitDay;
+      }
+    }
     return s as ReturnType<typeof initial>;
   }
   private async update(
@@ -611,10 +638,14 @@ export class MemoryEngine {
       return { id: item.id, name: item.name };
     });
   }
-  async updateMemoryBudget(id: string, input: MemoryBudget) {
+  async updateMemoryBudget(id: string, input: MemoryBudget, onlyIfUnselected = false) {
     const changes = memoryBudgetChanges(input);
     if (!changes) throw Error("请选择每日整理预算");
-    await this.update(id, s => { Object.assign(s.settings, changes); });
+    await this.update(id, s => {
+      if (onlyIfUnselected && s.settings.memory_budget_selected)
+        throw Error("整理额度已在其他页面修改，请刷新后重试。");
+      Object.assign(s.settings, changes);
+    });
   }
   async settings(id: string, settings: any, memberships: any) {
     if (

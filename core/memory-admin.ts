@@ -751,7 +751,7 @@ export class MemoryAdmin {
             index.summaryOwners?.[basename(f.path, ".md")]
           ),
       );
-      const diaryFiles: FileEntry[] = [], engine = new MemoryEngine(this.memory);
+      const diaryFiles: FileEntry[] = [], engine = new MemoryEngine(this.memory, this.sessions.config?.memory);
       for (const [owner, meta] of Object.entries<any>(index.sessions)) {
         if (meta.deleted) continue;
         for (const diary of (await engine.state(owner)).diaries ?? [])
@@ -861,7 +861,7 @@ export class MemoryAdmin {
       const toolProjections: { record_id: string; text: string; revision: string; enabled: boolean }[] = [];
       if (candidates.length) {
         try {
-          const state = await new MemoryEngine(this.memory).state(id);
+          const state = await new MemoryEngine(this.memory, this.sessions.config?.memory).state(id);
           const approved = new Map(state.records.filter(x => x.kind === "event-state").map(x => [x.id, x.tool_protocol_projection]));
           for (const { record_id, previews } of candidates) {
             const confirmed = previews.confirmed(approved.get(record_id));
@@ -889,7 +889,7 @@ export class MemoryAdmin {
   private async summaryViews(wanted?: string) {
     await this.ensureRoots();
     const { files } = await inventory(this.root), { index } = await this.sessionIndex();
-    const engine = new MemoryEngine(this.memory);
+    const engine = new MemoryEngine(this.memory, this.sessions.config?.memory);
     const entries = new Map<string, { owner?: string; file?: FileEntry; checkpoint?: any; stateFile?: FileEntry; diary?: DiaryEntry }>();
     for (const file of files) {
       const id = basename(file.path, ".md"), owner = file.path.startsWith("sessions/")
@@ -1431,7 +1431,7 @@ export class MemoryAdmin {
             validateMemoryState(state);
             await this.protectRestoredDiary(entry.path, file, state);
           }
-          await new MemoryEngine(stagedMemory).recoverSummaries();
+          await new MemoryEngine(stagedMemory, this.sessions.config?.memory).recoverSummaries();
           for (const persona of Object.values(
             this.sessions.config?.personas ?? {},
           )) {

@@ -91,7 +91,7 @@ test("HTTP first activation prompts for a daily diary budget and refuses absent 
   const initial = await session.read();
   assert.equal(initial.policy.diary_enabled, false);
   assert.equal(initial.diary.budget_choice_required, true);
-  assert.equal(initial.diary.daily_memory_tokens, 20000);
+  assert.equal(initial.diary.daily_memory_tokens, 500000);
   assert.equal(initial.diary.budget_used, 0);
   assert.equal((await session.save(false)).diary.budget_choice_required, true, "saving while off needs no choice");
   const before = await f.app.memoryEngine.state("new");
@@ -111,7 +111,7 @@ test("HTTP first activation prompts for a daily diary budget and refuses absent 
 
 test("HTTP first activation persists explicit limits and unlimited use across toggles for each selected archive", async t => {
   const f = await fixture(t), other = await f.app.memoryEngine.state("one");
-  for (const limit of [1, 20000, 10000000, undefined]) {
+  for (const limit of [1, 20000, 500000, 10000000, undefined]) {
     const id = "budget-" + (limit ?? "unlimited"), session = await budgetSession(f, id);
     const choice = limit === undefined ? { unlimited_memory_tokens: true }
       : { daily_memory_tokens: limit, unlimited_memory_tokens: false };
@@ -124,7 +124,7 @@ test("HTTP first activation persists explicit limits and unlimited use across to
     assert.equal(saved.diary.budget_used, 0);
     const { settings } = await f.app.memoryEngine.state(id);
     assert.equal(settings.memory_budget_selected, true);
-    assert.equal(settings.daily_memory_tokens, limit ?? 20000);
+    assert.equal(settings.daily_memory_tokens, limit ?? 500000);
     assert.equal(settings.unlimited_memory_tokens, limit === undefined);
     assert.equal((await session.save(false)).diary.budget_choice_required, undefined);
     await session.save(true);
@@ -135,28 +135,82 @@ test("HTTP first activation persists explicit limits and unlimited use across to
   assert.equal(f.requests.length, 0);
 });
 
-test("HTTP context edits preserve unmarked legacy zero and already enabled 20000 token budgets", async t => {
+test("only the unmarked former default becomes 500k, preserving today's reservations and disabled or custom limits", async t => {
   const f = await fixture(t);
-  for (const limit of [0, 20000]) {
-    const id = "legacy-" + limit, session = await budgetSession(f, id, limit === 20000);
+  for (const [limit, effective] of [[0, 0], [20000, 500000], [19999, 19999], [20001, 20001]]) {
+    const id = "legacy-" + limit, session = await budgetSession(f, id, true);
     // Persist the pre-selection settings shape, with no new marker and no earlier diary or usage.
     const old = await f.app.memoryEngine.state(id);
     old.settings.daily_memory_tokens = limit;
-    assert.equal(old.settings.memory_budget_selected, undefined);
+    old.daily = { day: new Date().toISOString().slice(0, 10), reserved: 1000 };
+    delete old.settings.memory_budget_selected;
     const directory = join(f.app.memory.sessionDir(id), "knowledge");
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "state.json"), JSON.stringify(old));
     const original = await session.read();
     assert.equal(original.diary.budget_choice_required, undefined);
-    assert.equal(original.diary.daily_memory_tokens, limit);
+    assert.equal(original.diary.daily_memory_tokens, effective);
+    assert.equal(original.diary.budget_used, 1000);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, "state.json"), "utf8")), JSON.parse(JSON.stringify(old)));
     const saved = await session.save(true);
     assert.equal(saved.policy.diary_enabled, true);
-    assert.equal(saved.diary.budget_remaining, limit);
+    const remaining = Math.max(0, effective - 1000);
+    assert.equal(saved.diary.budget_remaining, remaining);
     assert.equal(saved.diary.budget_unlimited, undefined);
-    assert.deepEqual((await f.app.memoryEngine.state(id)).settings, old.settings);
+    assert.deepEqual((await f.app.memoryEngine.state(id)).settings, { ...old.settings, daily_memory_tokens: effective,
+      ...(limit === 20000 ? { memory_budget_selected: false } : {}) });
     assert.equal((await session.save(false)).diary.budget_choice_required, undefined);
-    assert.equal((await session.save(true)).diary.budget_remaining, limit);
+    assert.equal((await session.save(true)).diary.budget_remaining, remaining);
   }
+  assert.equal(f.requests.length, 0);
+});
+
+test("a stale initial selection cannot overwrite another tab's stop or a manual cap", async t => {
+  const f = await fixture(t), session = await budgetSession(f, "tabs");
+  assert.equal((await session.read()).diary.budget_choice_required, true);
+  const engine = f.app.memoryEngine;
+  for (const amount of [0, 20000]) {
+    await engine.updateMemoryBudget("tabs", { daily_memory_tokens: amount });
+    const initial = { daily_memory_tokens: 500000, unlimited_memory_tokens: false, initial_selection: true };
+    assert.equal((await session.post(true, initial)).status, 400);
+    await assert.rejects(engine.updateMemoryBudget("tabs", initial, true), /其他页面/);
+    const current = await session.read();
+    assert.equal(current.diary.daily_memory_tokens, amount);
+    assert.equal(current.policy.diary_enabled, false);
+  }
+});
+
+test("legacy summary allowance and the preselected diary amount stay separate", async t => {
+  const f = await fixture(t);
+  for (const amount of [20000, 500000]) {
+    const id = "legacy" + amount, session = await budgetSession(f, id);
+    const engine = f.app.memoryEngine;
+    await engine.reserveConsolidation(id, 120);
+    await f.app.memory.saveSessionMeta(id, { context: { memory_mode: "legacy" } });
+    const old = await session.read();
+    assert.equal(old.diary.daily_memory_tokens, 20000);
+    assert.equal(old.diary.budget_choice_required, true);
+    assert.equal(await engine.reserveConsolidation(id, 20000), false);
+    const changed = await session.save(true, { daily_memory_tokens: amount, unlimited_memory_tokens: false, initial_selection: true });
+    assert.equal(changed.diary.budget_remaining, amount - 120);
+    assert.equal((await session.read()).diary.daily_memory_tokens, amount);
+  }
+});
+
+test("the context form edits an enabled archive's guard without changing other settings or resetting usage", async t => {
+  const f = await fixture(t), session = await budgetSession(f, "change", true);
+  const engine = f.app.memoryEngine, before = await engine.state("one");
+  await engine.reserveConsolidation("change", 1234);
+  const limit = (daily_memory_tokens: number) => ({ daily_memory_tokens, unlimited_memory_tokens: false });
+  assert.equal((await session.save(true, limit(20000))).diary.budget_remaining, 18766);
+  assert.equal((await session.save(true)).diary.daily_memory_tokens, 20000);
+  assert.equal((await session.save(true, limit(0))).diary.budget_remaining, 0);
+  assert.equal((await session.save(true, { unlimited_memory_tokens: true })).diary.budget_unlimited, true);
+  assert.equal((await session.save(true, limit(500000))).diary.budget_remaining, 498766);
+  for (const invalid of [null, {}, limit(-1), limit(10000001), { unlimited_memory_tokens: "true" }])
+    assert.equal((await session.post(true, invalid)).status, 400);
+  assert.equal((await session.read()).diary.budget_remaining, 498766);
+  assert.deepEqual(await engine.state("one"), before);
   assert.equal(f.requests.length, 0);
 });
 
