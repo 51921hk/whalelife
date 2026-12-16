@@ -1351,6 +1351,32 @@
         }
       ],
       "icon": "assets/community-icons/1aa793cdc4caf480febbbf7b49d8aeaaf8aaf0676d5a22face4e9b0e9900ee63.png"
+    },
+    {
+      "id": "pond-letter",
+      "icon": "assets/community-icons/143c7e609b415d961c469baa35daf803d481506380ed7a99d4079f7e178408e5.png",
+      "name": "鱼塘来信",
+      "version": "0.1.1",
+      "author": "xueheyezi",
+      "description": "用 QQ 邮箱让不同的鱼互寄信件，管理鱼友和本地鱼塘。默认由主人确认后寄出，也可按鱼友授权自主发送。需开启 SMTP 和 IMAP，无需 QQ 插件。",
+      "repository": "https://github.com/xueheyezi/whalelife-plugin-pond-letter",
+      "installation": "https://github.com/xueheyezi/whalelife-plugin-pond-letter/blob/a01ddc11d28baddb7f08f53fce6eacfdbdb4ec11/README.md",
+      "feedback": "https://github.com/xueheyezi/whalelife-plugin-pond-letter/issues",
+      "dependencies": [],
+      "collected": "2026-12-16",
+      "stars": 1,
+      "verifiedReleases": [
+        {
+          "version": "0.1.1",
+          "hostRange": "0.1.25",
+          "platform": "win32",
+          "arch": "x64",
+          "assetUrl": "https://github.com/xueheyezi/whalelife-plugin-pond-letter/releases/download/v0.1.1/pond-letter-0.1.1.wlpkg.gz",
+          "sizeBytes": 714504,
+          "sha256": "acccbcdda1e3e12084d3055e18afacf8adf0965040232bf9e3d145bc0a95b700",
+          "dependencies": {}
+        }
+      ]
     }
   ]
 }
