@@ -477,9 +477,10 @@ class ConsoleApp {
         const name = String(data.get("name") || "").trim();
         if (!name) throw Error("名称不能为空");
         await api("/api/memory/session/rename", { id, name });
-        this.state.sessionName = name;
         const item = (this.state.sessions || []).find((x) => x.id === id);
         if (item) item.name = name;
+        // 按提交时的会话 id 更新：保存期间若已切到别的会话，只改列表、不动当前标题
+        if (this.state.session === id) this.state.sessionName = name;
         if (this.state.page === "chat") this.render();
         this.toast("会话名称已保存");
       },

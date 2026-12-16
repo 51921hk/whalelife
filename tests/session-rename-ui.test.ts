@@ -133,3 +133,16 @@ test("没有当前会话时 renameSession 不动", async () => {
   await app.renameSession();
   assert.equal(dialogs.length, 0);
 });
+
+test("保存期间切到别的会话：只改列表里的名字，不动当前会话的标题", async () => {
+  const { app, dialogs } = makeApp();
+  app.state.sessions.push({ id: "s2", name: "另一个会话" });
+  await app.renameSession();
+  const submit = dialogs[0][2];
+  // 对话框开着的时候，用户把当前会话切到了 s2
+  app.state.session = "s2";
+  app.state.sessionName = "另一个会话";
+  await submit(new Map([["name", "新名字"]]));
+  assert.equal(app.state.sessions.find((x: any) => x.id === "s1").name, "新名字");
+  assert.equal(app.state.sessionName, "另一个会话");
+});
