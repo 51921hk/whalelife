@@ -73,6 +73,20 @@ node ./market/tools/cache-official.mjs $pluginId $source
 
 缓存工具读取插件构建脚本生成的 `BUILD.json`，校验所有程序文件并按路径排序。gzip 解包后的首行是 `{"format":1,"files":[...]}` 加 LF，记录每个文件的相对路径、字节数和 SHA-256，随后依清单顺序连接原始内容。封装完成后再次比较整包摘要、文件数和字节数，通过后保存到 `.artifacts/official-packages/<sha256>.wlpkg.gz`。第三个参数可指定另一台实例的缓存准备目录。
 
+### QQ 按平台构建
+
+打包工具按发行清单的系统、架构和源码提交校验 `dist/qq/BUILD.json`。下表列出工具接受的构建组合。实际可安装版本以宿主随附的[发行清单](official-releases.json)为准。
+
+| 目标平台 | QQ 构建命令 | BUILD.platform | BUILD.mode |
+| --- | --- | --- | --- |
+| Windows x64 | `npm run build -- --desktop` | `win32-x64` | `desktop` |
+| Linux x64 | `npm run build -- --target=linux-x64` | `linux-x64` | `external` |
+| Linux ARM64 | `npm run build -- --target=linux-arm64` | `linux-arm64` | `external` |
+
+Linux 外接模式需要用户自行提供 OneBot v11 正向 WebSocket 服务，跳过 Windows 桌面组件准备步骤。各架构使用独立的干净检出目录，避免后一次构建覆盖 `dist/qq`。跨平台重建已登记的包时，在缓存命令末尾指定目标，例如 `node market/tools/cache-official.mjs qq <源码目录> --target=linux-arm64`。省略目标时沿用本机平台。目标未登记、模式或架构不符、文件或整包校验失败时均停止。
+
+新版本先在隔离清单中按平台验证空缓存安装、停启和重启识别，已有同平台版本还需验原地升级和子插件配置。保留旧版识别清单。发行附件上传、回读并核验通过后再更新正式目录与宿主随附清单。
+
 ### QQ 桌面组件
 
 QQ 0.22.0、0.23.0、0.24.0、0.25.0、0.26.0、0.26.1、0.27.0、0.27.1 和 0.28.0 桌面版使用相同的 NapCat 4.18.41 Shell、Framework 和 Frida 17.24.0 原生绑定。维护者可以使用插件作者 v0.19.3 Release 已提供的同版本原包，两项资产的 GitHub 摘要与当前 `engine.lock.json`、`desktop-engine.lock.json` 一致。第三方使用和再分发条件见插件的 `THIRD_PARTY_NOTICES.md` 与 NapCat 原许可证。[Shell 原包](https://github.com/iinukami/whalelife-plugin-qq/releases/download/v0.19.3/NapCat.Shell.Windows.Node.zip) · [Framework 原包](https://github.com/iinukami/whalelife-plugin-qq/releases/download/v0.19.3/NapCat.Framework.zip)
